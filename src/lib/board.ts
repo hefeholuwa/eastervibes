@@ -7,16 +7,39 @@ import {
   query,
   ref as dbRef,
   remove,
+  runTransaction,
   serverTimestamp,
   set,
   update,
   type DataSnapshot,
 } from "firebase/database";
+import { hasCloudinaryConfig, uploadToCloudinary } from "./cloudinary";
 import { assertFirebaseConfigured, db } from "./firebase";
 
 const MAX_IMAGE_SIZE = 800;
 const JPEG_QUALITY = 0.65;
-const MAX_BASE64_BYTES = 1_000_000; // ~1MB limit for RTDB writes
+const MAX_BASE64_BYTES = 1_000_000;
+const MAX_AUDIO_DURATION_SEC = 60;
+const MAX_AUDIO_BASE64_BYTES = 1_100_000;
+const MAX_VIDEO_DURATION_SEC = 60;
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+
+export { MAX_AUDIO_DURATION_SEC, MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_SEC };
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read the audio clip."));
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Invalid audio data."));
+      }
+    };
+    reader.readAsDataURL(blob);
+  });
+}
 
 function compressImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -48,10 +71,11 @@ function compressImage(file: File): Promise<string> {
         const dataUrl = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
 
         if (dataUrl.length > MAX_BASE64_BYTES) {
-          // Try with even lower quality
           const smallerUrl = canvas.toDataURL("image/jpeg", 0.4);
           if (smallerUrl.length > MAX_BASE64_BYTES) {
-            reject(new Error("Image is too large even after compression. Try a smaller image."));
+            reject(
+              new Error("Image is too large even after compression. Try a smaller image."),
+            );
             return;
           }
           resolve(smallerUrl);
@@ -70,29 +94,30 @@ function compressImage(file: File): Promise<string> {
 
 export type RoomVisibility = "public" | "private";
 
-export type MoveMode = "free" | "own" | "host";
-
-export const MOVE_MODE_LABELS: Record<MoveMode, string> = {
-  free: "Everyone can move any post",
-  own: "Users move their own posts",
-  host: "Only host can move posts",
-};
-
 export type ReactionType = "heart" | "amen" | "clap" | "fire";
 
-export const REACTION_EMOJI: Record<ReactionType, string> = {
-  heart: "❤️",
-  amen: "🙏",
-  clap: "👏",
-  fire: "🔥",
+export const REACTION_META: Record<ReactionType, { emoji: string; label: string }> = {
+  heart: { emoji: "❤️", label: "Love" },
+  amen: { emoji: "🙏", label: "Amen" },
+  clap: { emoji: "👏", label: "Celebrate" },
+  fire: { emoji: "🔥", label: "Ignite" },
 };
 
+export const REACTION_EMOJI: Record<ReactionType, string> = {
+  heart: REACTION_META.heart.emoji,
+  amen: REACTION_META.amen.emoji,
+  clap: REACTION_META.clap.emoji,
+  fire: REACTION_META.fire.emoji,
+};
+
+export const DEFAULT_LANE_PRESETS = ["Prayer", "Testimony", "Gratitude", "Photos"] as const;
+
 export const NOTE_COLORS = [
-  { id: "yellow", bg: "bg-yellow-100", hex: "#fef9c3" },
-  { id: "pink", bg: "bg-pink-100", hex: "#fce7f3" },
-  { id: "blue", bg: "bg-blue-100", hex: "#dbeafe" },
-  { id: "green", bg: "bg-green-100", hex: "#dcfce7" },
-  { id: "purple", bg: "bg-purple-100", hex: "#f3e8ff" },
+  { id: "yellow", label: "Lantern", bg: "bg-[#fbf0be]", hex: "#fbf0be" },
+  { id: "pink", label: "Dawn", bg: "bg-[#f9dce2]", hex: "#f9dce2" },
+  { id: "blue", label: "River", bg: "bg-[#dceaf7]", hex: "#dceaf7" },
+  { id: "green", label: "Cedar", bg: "bg-[#d9ecdf]", hex: "#d9ecdf" },
+  { id: "purple", label: "Dusk", bg: "bg-[#e8dff7]", hex: "#e8dff7" },
 ] as const;
 
 export type NoteColor = (typeof NOTE_COLORS)[number]["id"];
@@ -107,21 +132,26 @@ export type Room = {
   requireApproval: boolean;
   isOpen: boolean;
   lockedBoard: boolean;
-  moveMode: MoveMode;
   anonymousMode: boolean;
   prompt: string;
   lanes: string[];
   pinnedItemId: string;
   createdBy: string;
+  hostParticipantId?: string;
   createdAt?: number;
   updatedAt?: number;
 };
 
 export type BoardItem = {
   id: string;
-  type: "note" | "image";
+  type: "note" | "image" | "audio" | "video";
   content?: string;
   imageUrl?: string;
+  audioUrl?: string;
+  videoUrl?: string;
+  posterUrl?: string;
+  storagePath?: string;
+  durationSec?: number;
   caption?: string;
   color?: NoteColor;
   lane?: string;
@@ -165,6 +195,7 @@ type CreateRoomInput = {
   theme: string;
   hostName: string;
   shortCode?: string;
+  lanes?: string[];
 };
 
 type AddNoteInput = {
@@ -173,8 +204,8 @@ type AddNoteInput = {
   author: string;
   color?: NoteColor;
   lane?: string;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
 };
 
 type AddImageInput = {
@@ -183,15 +214,40 @@ type AddImageInput = {
   author: string;
   caption?: string;
   lane?: string;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
 };
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+type AddAudioInput = {
+  roomId: string;
+  blob: Blob;
+  durationSec: number;
+  author: string;
+  caption?: string;
+  lane?: string;
+};
 
-const PARTICIPANT_PREFIX = "eastervibes-participant";
-const DISPLAY_NAME_PREFIX = "eastervibes-display-name";
-const RECENT_BOARDS_KEY = "eastervibes-recent-boards";
+type AddVideoInput = {
+  roomId: string;
+  blob: Blob;
+  durationSec: number;
+  author: string;
+  caption?: string;
+  lane?: string;
+  onProgress?: (percent: number) => void;
+};
+
+// ─── Storage Keys (Ember primary + legacy fallback) ──────────────────────────
+
+const PARTICIPANT_PREFIX = "ember-participant";
+const DISPLAY_NAME_PREFIX = "ember-display-name";
+const GLOBAL_NAME_KEY = "ember-global-name";
+const RECENT_BOARDS_KEY = "ember-recent-boards";
+
+const LEGACY_PARTICIPANT_PREFIX = "eastervibes-participant";
+const LEGACY_DISPLAY_NAME_PREFIX = "eastervibes-display-name";
+const LEGACY_GLOBAL_NAME_KEY = "vibe-global-name";
+const LEGACY_RECENT_BOARDS_KEY = "eastervibes-recent-boards";
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
@@ -244,12 +300,16 @@ function parseRoom(id: string, value: Record<string, unknown> | null): Room | nu
   const rawLanes = value.lanes;
   let lanes: string[] = [];
   if (Array.isArray(rawLanes)) {
-    lanes = rawLanes.filter((l): l is string => typeof l === "string");
+    lanes = rawLanes.filter((l): l is string => typeof l === "string" && l.trim().length > 0);
+  } else if (rawLanes && typeof rawLanes === "object") {
+    lanes = Object.values(rawLanes).filter(
+      (l): l is string => typeof l === "string" && l.trim().length > 0,
+    );
   }
 
   return {
     id,
-    name: String(value.name ?? "Untitled Room"),
+    name: String(value.name ?? "Untitled Gathering"),
     visibility: (value.visibility as RoomVisibility) ?? "public",
     theme: String(value.theme ?? "warm"),
     shortCode: String(value.shortCode ?? ""),
@@ -257,12 +317,13 @@ function parseRoom(id: string, value: Record<string, unknown> | null): Room | nu
     requireApproval: Boolean(value.requireApproval ?? false),
     isOpen: Boolean(value.isOpen ?? true),
     lockedBoard: Boolean(value.lockedBoard ?? false),
-    moveMode: (["free", "own", "host"].includes(String(value.moveMode ?? "")) ? String(value.moveMode) : "free") as MoveMode,
     anonymousMode: Boolean(value.anonymousMode ?? false),
     prompt: typeof value.prompt === "string" ? value.prompt : "",
     lanes,
     pinnedItemId: typeof value.pinnedItemId === "string" ? value.pinnedItemId : "",
     createdBy: String(value.createdBy ?? "Host"),
+    hostParticipantId:
+      typeof value.hostParticipantId === "string" ? value.hostParticipantId : undefined,
     createdAt: typeof value.createdAt === "number" ? value.createdAt : undefined,
     updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : undefined,
   };
@@ -318,16 +379,30 @@ function parseComments(raw: unknown): BoardComment[] {
 }
 
 function parseItem(id: string, value: Record<string, unknown>): BoardItem {
+  const rawType = value.type;
+  const type: "note" | "image" | "audio" | "video" =
+    rawType === "image"
+      ? "image"
+      : rawType === "audio"
+        ? "audio"
+        : rawType === "video"
+          ? "video"
+          : "note";
   return {
     id,
-    type: (value.type as "note" | "image") ?? "note",
+    type,
     content: typeof value.content === "string" ? value.content : undefined,
     imageUrl: typeof value.imageUrl === "string" ? value.imageUrl : undefined,
+    audioUrl: typeof value.audioUrl === "string" ? value.audioUrl : undefined,
+    videoUrl: typeof value.videoUrl === "string" ? value.videoUrl : undefined,
+    posterUrl: typeof value.posterUrl === "string" ? value.posterUrl : undefined,
+    storagePath: typeof value.storagePath === "string" ? value.storagePath : undefined,
+    durationSec: typeof value.durationSec === "number" ? value.durationSec : undefined,
     caption: typeof value.caption === "string" ? value.caption : undefined,
     color: typeof value.color === "string" ? (value.color as NoteColor) : undefined,
     lane: typeof value.lane === "string" ? value.lane : undefined,
-    x: typeof value.x === "number" ? value.x : 120,
-    y: typeof value.y === "number" ? value.y : 120,
+    x: typeof value.x === "number" ? value.x : 0,
+    y: typeof value.y === "number" ? value.y : 0,
     author: String(value.author ?? "Guest"),
     participantId: typeof value.participantId === "string" ? value.participantId : "",
     hidden: Boolean(value.hidden ?? false),
@@ -361,12 +436,12 @@ function slugify(value: string) {
 }
 
 function buildRoomId(name: string) {
-  const base = slugify(name) || "room";
+  const base = slugify(name) || "gathering";
   return `${base}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export function generateShortCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I to avoid confusion
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
   for (let i = 0; i < 6; i++) {
     code += chars[Math.floor(Math.random() * chars.length)];
@@ -374,13 +449,11 @@ export function generateShortCode(): string {
   return code;
 }
 
-function normalizeShortCode(value: string) {
+export function normalizeRoomCode(value: string): string {
   return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
 }
 
 // ─── Local storage helpers ────────────────────────────────────────────────────
-
-const GLOBAL_NAME_KEY = "vibe-global-name";
 
 function displayNameKey(roomId: string) {
   return `${DISPLAY_NAME_PREFIX}:${roomId}`;
@@ -392,10 +465,11 @@ function participantKey(roomId: string) {
 
 export function getStoredDisplayName(roomId: string) {
   if (typeof window === "undefined") return "";
-  // Try room-specific first, then fall back to the global name
   return (
     window.localStorage.getItem(displayNameKey(roomId)) ||
+    window.localStorage.getItem(`${LEGACY_DISPLAY_NAME_PREFIX}:${roomId}`) ||
     window.localStorage.getItem(GLOBAL_NAME_KEY) ||
+    window.localStorage.getItem(LEGACY_GLOBAL_NAME_KEY) ||
     ""
   );
 }
@@ -403,20 +477,25 @@ export function getStoredDisplayName(roomId: string) {
 export function storeDisplayName(roomId: string, name: string) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(displayNameKey(roomId), name);
-  // Also persist globally so it carries to new rooms
   window.localStorage.setItem(GLOBAL_NAME_KEY, name);
 }
 
 export function getStoredParticipantId(roomId: string) {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(participantKey(roomId));
+  return (
+    window.localStorage.getItem(participantKey(roomId)) ||
+    window.localStorage.getItem(`${LEGACY_PARTICIPANT_PREFIX}:${roomId}`)
+  );
 }
 
 export function getParticipantId(roomId: string) {
   if (typeof window === "undefined") return crypto.randomUUID();
 
   const existing = getStoredParticipantId(roomId);
-  if (existing) return existing;
+  if (existing) {
+    window.localStorage.setItem(participantKey(roomId), existing);
+    return existing;
+  }
 
   const next = crypto.randomUUID();
   window.localStorage.setItem(participantKey(roomId), next);
@@ -425,35 +504,54 @@ export function getParticipantId(roomId: string) {
 
 export function clearRoomSession(roomId: string) {
   if (typeof window === "undefined") return;
-  // Only clear the participant ID — keep display name for re-entry
   window.localStorage.removeItem(participantKey(roomId));
+  window.localStorage.removeItem(`${LEGACY_PARTICIPANT_PREFIX}:${roomId}`);
+}
+
+export function isUserHost(room: Room | null, roomId: string): boolean {
+  if (!room) return false;
+  const participantId = getStoredParticipantId(roomId);
+  if (room.hostParticipantId && participantId) {
+    return room.hostParticipantId === participantId;
+  }
+  const storedName = getStoredDisplayName(roomId).trim().toLowerCase();
+  return Boolean(storedName && storedName === room.createdBy.trim().toLowerCase());
 }
 
 // ─── Recent boards ────────────────────────────────────────────────────────────
 
-export function getRecentBoards(): RecentBoard[] {
-  if (typeof window === "undefined") return [];
-
+function parseRecentBoardsRaw(raw: string | null): RecentBoard[] {
+  if (!raw) return [];
   try {
-    const raw = window.localStorage.getItem(RECENT_BOARDS_KEY);
-    if (!raw) return [];
-
     const parsed = JSON.parse(raw) as RecentBoard[];
     if (!Array.isArray(parsed)) return [];
-
-    return parsed
-      .filter(
-        (entry) =>
-          entry &&
-          typeof entry.id === "string" &&
-          typeof entry.name === "string" &&
-          (typeof entry.shortCode === "string" || typeof entry.shortCode === "undefined") &&
-          typeof entry.lastVisitedAt === "number",
-      )
-      .sort((left, right) => right.lastVisitedAt - left.lastVisitedAt);
+    return parsed.filter(
+      (entry) =>
+        entry &&
+        typeof entry.id === "string" &&
+        typeof entry.name === "string" &&
+        (typeof entry.shortCode === "string" || typeof entry.shortCode === "undefined") &&
+        typeof entry.lastVisitedAt === "number",
+    );
   } catch {
     return [];
   }
+}
+
+export function getRecentBoards(): RecentBoard[] {
+  if (typeof window === "undefined") return [];
+
+  const current = parseRecentBoardsRaw(window.localStorage.getItem(RECENT_BOARDS_KEY));
+  const legacy = parseRecentBoardsRaw(window.localStorage.getItem(LEGACY_RECENT_BOARDS_KEY));
+  const seen = new Set<string>();
+  return [...current, ...legacy]
+    .sort((left, right) => right.lastVisitedAt - left.lastVisitedAt)
+    .filter((entry) => {
+      if (seen.has(entry.id)) return false;
+      seen.add(entry.id);
+      return true;
+    })
+    .slice(0, 8);
 }
 
 export function saveRecentBoard(board: Pick<RecentBoard, "id" | "name" | "shortCode">) {
@@ -464,15 +562,31 @@ export function saveRecentBoard(board: Pick<RecentBoard, "id" | "name" | "shortC
     lastVisitedAt: Date.now(),
   };
 
-  const nextBoards = [nextEntry, ...getRecentBoards().filter((entry) => entry.id !== board.id)].slice(0, 6);
+  const nextBoards = [
+    nextEntry,
+    ...getRecentBoards().filter((entry) => entry.id !== board.id),
+  ].slice(0, 8);
   window.localStorage.setItem(RECENT_BOARDS_KEY, JSON.stringify(nextBoards));
+}
+
+export function removeRecentBoard(roomId: string) {
+  if (typeof window === "undefined") return;
+  const nextBoards = getRecentBoards().filter((entry) => entry.id !== roomId);
+  window.localStorage.setItem(RECENT_BOARDS_KEY, JSON.stringify(nextBoards));
+  const legacy = parseRecentBoardsRaw(window.localStorage.getItem(LEGACY_RECENT_BOARDS_KEY));
+  if (legacy.some((entry) => entry.id === roomId)) {
+    window.localStorage.setItem(
+      LEGACY_RECENT_BOARDS_KEY,
+      JSON.stringify(legacy.filter((entry) => entry.id !== roomId)),
+    );
+  }
 }
 
 // ─── Room CRUD ────────────────────────────────────────────────────────────────
 
 export async function createRoom(input: CreateRoomInput) {
   const roomId = buildRoomId(input.name);
-  const preferredCode = normalizeShortCode(input.shortCode ?? "");
+  const preferredCode = normalizeRoomCode(input.shortCode ?? "");
   let shortCode = "";
 
   if (preferredCode) {
@@ -501,26 +615,32 @@ export async function createRoom(input: CreateRoomInput) {
     }
   }
 
+  const cleanLanes = Array.from(
+    new Set((input.lanes ?? []).map((l) => l.trim()).filter(Boolean)),
+  ).slice(0, 8);
+  const hostParticipantId = getParticipantId(roomId);
+
   await set(roomRef(roomId), {
-    name: input.name,
+    name: input.name.trim(),
     visibility: "public",
-    theme: input.theme,
+    theme: input.theme || "warm",
     shortCode,
     allowPosts: true,
     requireApproval: false,
     isOpen: true,
     lockedBoard: false,
-    moveMode: "free",
     anonymousMode: false,
     prompt: "",
-    lanes: [],
+    lanes: cleanLanes,
     pinnedItemId: "",
-    createdBy: input.hostName,
+    createdBy: input.hostName.trim(),
+    hostParticipantId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 
-  await upsertParticipant(roomId, input.hostName, "host");
+  await upsertParticipant(roomId, input.hostName.trim(), "host");
+  saveRecentBoard({ id: roomId, name: input.name.trim(), shortCode });
   return roomId;
 }
 
@@ -529,14 +649,14 @@ export async function getRoom(roomId: string) {
   const room = parseRoom(roomId, snapshot.val());
 
   if (!room) {
-    throw new Error("That board doesn't exist yet.");
+    throw new Error("That gathering doesn't exist yet.");
   }
 
   return room;
 }
 
 export async function findRoomByCode(code: string): Promise<Room | null> {
-  const upperCode = code.trim().toUpperCase();
+  const upperCode = normalizeRoomCode(code);
   if (upperCode.length !== 6) return null;
 
   const roomsRef = dbRef(ensureDb(), "rooms");
@@ -553,10 +673,12 @@ export async function joinRoom(roomId: string, displayName: string) {
   const room = await getRoom(roomId);
 
   if (!room.isOpen) {
-    throw new Error("This board has already been closed.");
+    throw new Error("This gathering has already ended.");
   }
 
-  await upsertParticipant(roomId, displayName, "guest");
+  const role: "host" | "guest" = isUserHost(room, roomId) ? "host" : "guest";
+  await upsertParticipant(roomId, displayName.trim(), role);
+  saveRecentBoard({ id: room.id, name: room.name, shortCode: room.shortCode });
   return room;
 }
 
@@ -565,13 +687,24 @@ export async function joinRoom(roomId: string, displayName: string) {
 export async function upsertParticipant(
   roomId: string,
   name: string,
-  role: "host" | "guest" = "guest",
+  role?: "host" | "guest",
 ) {
   const participantId = getParticipantId(roomId);
+  const participantRef = dbRef(ensureDb(), `${participantsPath(roomId)}/${participantId}`);
 
-  await update(dbRef(ensureDb(), `${participantsPath(roomId)}/${participantId}`), {
+  // Preserve existing host role when role is omitted.
+  let resolvedRole: "host" | "guest" = role ?? "guest";
+  if (!role) {
+    const existingSnap = await get(participantRef);
+    const existingVal = existingSnap.val() as { role?: string } | null;
+    if (existingVal?.role === "host") {
+      resolvedRole = "host";
+    }
+  }
+
+  await update(participantRef, {
     name,
-    role,
+    role: resolvedRole,
     joinedAt: serverTimestamp(),
     lastSeenAt: serverTimestamp(),
   });
@@ -682,14 +815,19 @@ export function subscribeToParticipants(
 // ─── Board item CRUD ──────────────────────────────────────────────────────────
 
 function buildItemPayload(
-  type: "note" | "image",
+  type: "note" | "image" | "audio" | "video",
   base: {
     author: string;
     roomId: string;
-    x: number;
-    y: number;
+    x?: number;
+    y?: number;
     content?: string;
     imageUrl?: string;
+    audioUrl?: string;
+    videoUrl?: string;
+    posterUrl?: string;
+    storagePath?: string;
+    durationSec?: number;
     caption?: string;
     color?: NoteColor;
     lane?: string;
@@ -701,13 +839,18 @@ function buildItemPayload(
     type,
     content: base.content ?? "",
     imageUrl: base.imageUrl ?? "",
+    audioUrl: base.audioUrl ?? "",
+    videoUrl: base.videoUrl ?? "",
+    posterUrl: base.posterUrl ?? "",
+    storagePath: base.storagePath ?? "",
+    durationSec: base.durationSec ?? 0,
     caption: base.caption ?? "",
-    color: base.color ?? "",
+    color: base.color ?? "yellow",
     lane: base.lane ?? "",
     author: base.author,
     participantId,
-    x: base.x,
-    y: base.y,
+    x: base.x ?? 0,
+    y: base.y ?? 0,
     hidden: false,
     status: base.status ?? "approved",
     reactions: { heart: 0, amen: 0, clap: 0, fire: 0 },
@@ -732,7 +875,19 @@ export async function addBoardNote(input: AddNoteInput, requireApproval = false)
 }
 
 export async function addBoardImage(input: AddImageInput, requireApproval = false) {
-  const imageUrl = await compressImage(input.file);
+  let imageUrl = "";
+  let storagePath = "";
+
+  if (hasCloudinaryConfig) {
+    const uploaded = await uploadToCloudinary(input.file, "image", {
+      folder: `ember/${input.roomId}/images`,
+    });
+    imageUrl = uploaded.url;
+    storagePath = uploaded.publicId;
+  } else {
+    imageUrl = await compressImage(input.file);
+  }
+
   const target = requireApproval ? pendingItemsRef(input.roomId) : itemsRef(input.roomId);
   const newItemRef = push(target);
 
@@ -741,22 +896,72 @@ export async function addBoardImage(input: AddImageInput, requireApproval = fals
     buildItemPayload("image", {
       ...input,
       imageUrl,
+      storagePath,
       status: requireApproval ? "pending" : "approved",
     }),
   );
 }
 
-export async function updateBoardItemPosition(
-  roomId: string,
-  itemId: string,
-  x: number,
-  y: number,
-) {
-  await update(dbRef(ensureDb(), `${itemsPath(roomId)}/${itemId}`), {
-    x,
-    y,
-    updatedAt: serverTimestamp(),
+export async function addBoardAudio(input: AddAudioInput, requireApproval = false) {
+  if (input.durationSec > MAX_AUDIO_DURATION_SEC + 2) {
+    throw new Error("Voice notes can be up to 1 minute long.");
+  }
+
+  const audioUrl = await blobToDataUrl(input.blob);
+  if (audioUrl.length > MAX_AUDIO_BASE64_BYTES) {
+    throw new Error("That voice clip is too large to save right now. Try a shorter clip.");
+  }
+
+  const target = requireApproval ? pendingItemsRef(input.roomId) : itemsRef(input.roomId);
+  const newItemRef = push(target);
+
+  await set(
+    newItemRef,
+    buildItemPayload("audio", {
+      roomId: input.roomId,
+      author: input.author,
+      caption: input.caption,
+      lane: input.lane,
+      audioUrl,
+      durationSec: Math.min(MAX_AUDIO_DURATION_SEC, Math.max(1, Math.round(input.durationSec))),
+      status: requireApproval ? "pending" : "approved",
+    }),
+  );
+}
+
+export async function addBoardVideo(input: AddVideoInput, requireApproval = false) {
+  if (input.durationSec > MAX_VIDEO_DURATION_SEC + 2) {
+    throw new Error("Video moments can be up to 1 minute long.");
+  }
+  if (input.blob.size > MAX_VIDEO_BYTES) {
+    throw new Error("Video is larger than 25 MB. Record a shorter clip or pick a smaller file.");
+  }
+
+  const uploaded = await uploadToCloudinary(input.blob, "video", {
+    folder: `ember/${input.roomId}/videos`,
+    onProgress: input.onProgress,
   });
+
+  const target = requireApproval ? pendingItemsRef(input.roomId) : itemsRef(input.roomId);
+  const newItemRef = push(target);
+
+  await set(
+    newItemRef,
+    buildItemPayload("video", {
+      roomId: input.roomId,
+      author: input.author,
+      caption: input.caption,
+      lane: input.lane,
+      videoUrl: uploaded.url,
+      posterUrl: uploaded.posterUrl ?? "",
+      storagePath: uploaded.publicId,
+      durationSec: Math.min(
+        MAX_VIDEO_DURATION_SEC,
+        Math.max(1, Math.round(uploaded.durationSec ?? input.durationSec)),
+      ),
+      status: requireApproval ? "pending" : "approved",
+    }),
+  );
 }
 
 export async function updateBoardItemVisibility(
@@ -802,16 +1007,12 @@ export async function addBoardComment(
 // ─── Approval queue ───────────────────────────────────────────────────────────
 
 export async function approveItem(roomId: string, itemId: string) {
-  // Read the pending item
   const snapshot = await get(dbRef(ensureDb(), `${pendingItemsPath(roomId)}/${itemId}`));
   const val = snapshot.val();
   if (!val) throw new Error("Pending item not found.");
 
-  // Write to approved items
   const newItemRef = push(itemsRef(roomId));
   await set(newItemRef, { ...val, status: "approved" });
-
-  // Remove from pending
   await remove(dbRef(ensureDb(), `${pendingItemsPath(roomId)}/${itemId}`));
 }
 
@@ -819,7 +1020,7 @@ export async function rejectItem(roomId: string, itemId: string) {
   await remove(dbRef(ensureDb(), `${pendingItemsPath(roomId)}/${itemId}`));
 }
 
-// ─── Reactions ────────────────────────────────────────────────────────────────
+// ─── Reactions (atomic transactions) ─────────────────────────────────────────
 
 export async function toggleReaction(
   roomId: string,
@@ -827,44 +1028,51 @@ export async function toggleReaction(
   participantId: string,
   reaction: ReactionType,
 ) {
-  const basePath = `${itemsPath(roomId)}/${itemId}`;
-  const reactedByPath = `${basePath}/reactedBy/${participantId}`;
-  const reactionsPath = `${basePath}/reactions`;
+  const itemRef = dbRef(ensureDb(), `${itemsPath(roomId)}/${itemId}`);
 
-  // Read current state
-  const snapshot = await get(dbRef(ensureDb(), reactedByPath));
-  const currentReaction = snapshot.val() as string | null;
+  await runTransaction(itemRef, (current: Record<string, unknown> | null) => {
+    if (!current) return current;
 
-  if (currentReaction === reaction) {
-    // Remove the reaction
-    await remove(dbRef(ensureDb(), reactedByPath));
-    const countRef = dbRef(ensureDb(), `${reactionsPath}/${reaction}`);
-    const countSnap = await get(countRef);
-    const current = (countSnap.val() as number) ?? 0;
-    await set(countRef, Math.max(0, current - 1));
-  } else {
-    // If switching from another reaction, decrement old
-    if (currentReaction && ["heart", "amen", "clap", "fire"].includes(currentReaction)) {
-      const oldCountRef = dbRef(ensureDb(), `${reactionsPath}/${currentReaction}`);
-      const oldSnap = await get(oldCountRef);
-      const oldCount = (oldSnap.val() as number) ?? 0;
-      await set(oldCountRef, Math.max(0, oldCount - 1));
+    const reactions = parseReactions(current.reactions);
+    const reactedBy = parseReactedBy(current.reactedBy);
+    const previous = reactedBy[participantId];
+
+    if (previous === reaction) {
+      delete reactedBy[participantId];
+      reactions[reaction] = Math.max(0, reactions[reaction] - 1);
+    } else {
+      if (previous) {
+        reactions[previous] = Math.max(0, reactions[previous] - 1);
+      }
+      reactedBy[participantId] = reaction;
+      reactions[reaction] = reactions[reaction] + 1;
     }
 
-    // Set new reaction
-    await set(dbRef(ensureDb(), reactedByPath), reaction);
-    const newCountRef = dbRef(ensureDb(), `${reactionsPath}/${reaction}`);
-    const newSnap = await get(newCountRef);
-    const newCount = (newSnap.val() as number) ?? 0;
-    await set(newCountRef, newCount + 1);
-  }
+    return {
+      ...current,
+      reactions,
+      reactedBy,
+    };
+  });
 }
 
 // ─── Room settings / host controls ───────────────────────────────────────────
 
 export async function updateRoomSettings(
   roomId: string,
-  updates: Partial<Pick<Room, "allowPosts" | "requireApproval" | "isOpen" | "lockedBoard" | "moveMode" | "anonymousMode" | "lanes" | "pinnedItemId">>,
+  updates: Partial<
+    Pick<
+      Room,
+      | "allowPosts"
+      | "requireApproval"
+      | "isOpen"
+      | "lockedBoard"
+      | "anonymousMode"
+      | "lanes"
+      | "pinnedItemId"
+      | "theme"
+    >
+  >,
 ) {
   await update(roomRef(roomId), {
     ...updates,
@@ -911,7 +1119,14 @@ export async function endRoom(roomId: string) {
   });
 }
 
-// ─── Utility: total reaction count on an item ─────────────────────────────────
+export async function reopenRoom(roomId: string) {
+  await update(roomRef(roomId), {
+    isOpen: true,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+// ─── Utilities ────────────────────────────────────────────────────────────────
 
 export function totalReactions(item: BoardItem): number {
   const r = item.reactions;

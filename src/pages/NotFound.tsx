@@ -1,18 +1,21 @@
 import { Link } from "react-router-dom";
-import { Sparkles } from "lucide-react";
+import { BrandMark } from "../components/BrandMark";
 
 export default function NotFound() {
   return (
-    <div className="min-h-[100svh] bg-surface flex flex-col items-center justify-center px-4 font-body">
+    <div
+      data-theme="warm"
+      className="min-h-[100svh] bg-surface text-on-surface flex flex-col items-center justify-center px-4 font-body"
+    >
       <div className="text-center max-w-md">
-        <div className="w-20 h-20 bg-primary-container text-on-primary-container rounded-full flex items-center justify-center mx-auto mb-8">
-          <Sparkles className="w-10 h-10" />
+        <div className="flex justify-center mb-6">
+          <BrandMark />
         </div>
         <h1 className="font-headline text-5xl sm:text-6xl font-bold text-on-surface mb-4">
           404
         </h1>
-        <p className="text-lg text-on-surface-variant mb-8 sm:mb-10">
-          This page doesn't exist — but your next vibe board could.
+        <p className="text-lg text-on-surface-variant mb-8 sm:mb-10 leading-relaxed">
+          Looks like you wandered off the trail. Head back to the fire or start a new gathering.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link
@@ -25,7 +28,7 @@ export default function NotFound() {
             to="/create"
             className="bg-surface-container-high text-on-surface px-8 py-4 rounded-full font-bold text-base hover:bg-surface-variant transition-colors"
           >
-            Create a Board
+            Start a Gathering
           </Link>
         </div>
       </div>

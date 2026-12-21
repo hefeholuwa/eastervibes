@@ -1,18 +1,24 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Ember
 
-# Run and deploy VibeBoard
+Gather around the fire. Ember is a real-time community board built for Christian wilderness retreats, camps, worship nights, and fellowship gatherings.
 
-This contains everything you need to run your app locally.
+## Features
+
+- Join rooms in seconds with a 6-character room code or invite link
+- Share sticky notes, photos with captions, reactions, and threaded comments
+- Three live visual themes: Hearth, Mist, and Pine
+- Content lanes with one-click presets for Prayer, Testimony, Gratitude, and Photos
+- Host controls: pause posting, lock board, anonymous mode, approval queue, pin featured posts, prompt banner, and end or reopen events
+- Event summary with reactions, comments, top posts, most active contributors, copyable recap, and printable PDF export
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
+Prerequisites: Node.js 18 or newer.
 
 1. Install dependencies:
    `npm install`
-2. Set the Firebase values in [.env.local](.env.local)
-3. Run the app:
+2. Configure your Firebase values in `.env.local` using `.env.example` as a reference.
+3. Start the dev server:
    `npm run dev`
+4. Verify types and production build:
+   `npm run lint && npm run build`

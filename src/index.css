@@ -1,72 +1,177 @@
-@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..800;1,6..72,300..700&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..700&display=swap');
 @import "tailwindcss";
+@source "../index.html";
+@source ".";
 
-@theme {
-  --color-on-surface-variant: #625f53;
-  --color-tertiary-dim: #a8003e;
-  --color-outline: #7e7b6d;
-  --color-primary-fixed-dim: #ff9974;
-  --color-tertiary: #be0147;
-  --color-surface-container-lowest: #ffffff;
-  --color-on-surface: #353328;
-  --color-surface-variant: #e8e2d2;
-  --color-surface-tint: #a53d12;
-  --color-tertiary-container: #ff9dab;
-  --color-on-tertiary-fixed: #490016;
-  --color-surface-container-low: #f8f3e8;
-  --color-surface-container-high: #ede8d9;
-  --color-tertiary-fixed-dim: #ff869a;
+@theme inline {
+  --color-background: var(--ember-bg);
+  --color-surface: var(--ember-surface);
+  --color-surface-bright: var(--ember-surface);
+  --color-surface-dim: var(--ember-surface-dim);
+  --color-surface-container-lowest: var(--ember-card);
+  --color-surface-container-low: var(--ember-surface-low);
+  --color-surface-container: var(--ember-surface-mid);
+  --color-surface-container-high: var(--ember-surface-high);
+  --color-surface-container-highest: var(--ember-surface-highest);
+  --color-surface-variant: var(--ember-surface-highest);
+  --color-surface-tint: var(--ember-primary);
+
+  --color-on-background: var(--ember-text);
+  --color-on-surface: var(--ember-text);
+  --color-on-surface-variant: var(--ember-text-muted);
+  --color-inverse-surface: var(--ember-inverse-bg);
+  --color-inverse-on-surface: var(--ember-inverse-text);
+  --color-inverse-primary: var(--ember-primary-soft);
+
+  --color-primary: var(--ember-primary);
+  --color-primary-dim: var(--ember-primary-dim);
+  --color-primary-container: var(--ember-primary-container);
+  --color-on-primary: var(--ember-on-primary);
+  --color-on-primary-container: var(--ember-on-primary-container);
+
+  --color-secondary: var(--ember-secondary);
+  --color-secondary-container: var(--ember-secondary-container);
+  --color-on-secondary: var(--ember-on-secondary);
+  --color-on-secondary-container: var(--ember-on-secondary-container);
+
+  --color-tertiary: var(--ember-tertiary);
+  --color-tertiary-container: var(--ember-tertiary-container);
+  --color-on-tertiary: var(--ember-on-tertiary);
+  --color-on-tertiary-container: var(--ember-on-tertiary-container);
+
+  --color-outline: var(--ember-outline);
+  --color-outline-variant: var(--ember-outline-variant);
+
+  --color-error: var(--ember-error);
   --color-on-error: #fff7f6;
-  --color-on-background: #353328;
-  --color-on-primary-fixed-variant: #7f2700;
-  --color-outline-variant: #b6b2a3;
-  --color-on-tertiary-container: #730027;
-  --color-inverse-on-surface: #a09d94;
-  --color-on-secondary-fixed-variant: #6a6546;
-  --color-secondary: #646041;
-  --color-secondary-dim: #585436;
-  --color-background: #fef9ef;
-  --color-surface: #fef9ef;
-  --color-on-primary: #fff7f5;
-  --color-on-tertiary-fixed-variant: #83002e;
-  --color-on-error-container: #65000b;
-  --color-primary-dim: #953205;
-  --color-inverse-surface: #0f0e09;
-  --color-on-secondary-container: #5f5b3c;
-  --color-on-tertiary: #fff7f7;
-  --color-error-dim: #70030f;
-  --color-secondary-fixed: #f9f2ca;
-  --color-secondary-container: #f9f2ca;
-  --color-on-secondary: #fff9e3;
-  --color-surface-container-highest: #e8e2d2;
-  --color-primary-fixed: #ffad91;
-  --color-tertiary-fixed: #ff9dab;
-  --color-on-secondary-fixed: #4c492c;
-  --color-error: #ac3434;
-  --color-primary: #a53d12;
-  --color-surface-bright: #fef9ef;
-  --color-inverse-primary: #fe7e4f;
-  --color-error-container: #f56965;
-  --color-on-primary-fixed: #4d1400;
-  --color-secondary-fixed-dim: #eae3bc;
-  --color-surface-dim: #dfdac9;
-  --color-primary-container: #ffad91;
-  --color-surface-container: #f3ede0;
-  --color-on-primary-container: #702100;
+  --color-error-container: var(--ember-error-container);
+  --color-on-error-container: var(--ember-on-error-container);
 
-  --font-headline: "Newsreader", serif;
-  --font-body: "Plus Jakarta Sans", sans-serif;
-  --font-label: "Plus Jakarta Sans", sans-serif;
+  --font-headline: "Newsreader", Georgia, serif;
+  --font-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-label: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+/* Default theme: Hearth (Warm wilderness parchment & campfire ember) */
+:root,
+[data-theme="warm"] {
+  --ember-bg: #fbf6ec;
+  --ember-surface: #fbf6ec;
+  --ember-surface-dim: #e1dacb;
+  --ember-surface-low: #f4eee1;
+  --ember-surface-mid: #efe7d8;
+  --ember-surface-high: #e8dfd0;
+  --ember-surface-highest: #dfd5c3;
+  --ember-card: #fffdf8;
+  --ember-text: #272219;
+  --ember-text-muted: #665d4f;
+  --ember-inverse-bg: #181c17;
+  --ember-inverse-text: #f3ede2;
+  --ember-primary: #a83c10;
+  --ember-primary-dim: #8c2f09;
+  --ember-primary-soft: #f08a4b;
+  --ember-primary-container: #ffccb3;
+  --ember-on-primary: #fff8f5;
+  --ember-on-primary-container: #5c1c03;
+  --ember-secondary: #3f5946;
+  --ember-secondary-container: #d8e5db;
+  --ember-on-secondary: #f4faf5;
+  --ember-on-secondary-container: #203425;
+  --ember-tertiary: #8e5a1d;
+  --ember-tertiary-container: #f8e4c1;
+  --ember-on-tertiary: #fff9ef;
+  --ember-on-tertiary-container: #4d2f08;
+  --ember-outline: #807666;
+  --ember-outline-variant: #c8beae;
+  --ember-error: #ad2f2f;
+  --ember-error-container: #fbd9d7;
+  --ember-on-error-container: #660e0e;
+  --ember-dot: rgba(128, 118, 102, 0.22);
+  color-scheme: light;
+}
+
+/* Mist theme (Morning alpine stone & cedar sage) */
+[data-theme="cool"] {
+  --ember-bg: #f1f5f3;
+  --ember-surface: #f1f5f3;
+  --ember-surface-dim: #d2dcd7;
+  --ember-surface-low: #e8efec;
+  --ember-surface-mid: #e0e8e4;
+  --ember-surface-high: #d7e1dc;
+  --ember-surface-highest: #ccd8d2;
+  --ember-card: #fbfdfc;
+  --ember-text: #1c2824;
+  --ember-text-muted: #53665f;
+  --ember-inverse-bg: #15211d;
+  --ember-inverse-text: #e6efeb;
+  --ember-primary: #265c50;
+  --ember-primary-dim: #1d4940;
+  --ember-primary-soft: #64a89a;
+  --ember-primary-container: #c5e3db;
+  --ember-on-primary: #f4fbf9;
+  --ember-on-primary-container: #0f322b;
+  --ember-secondary: #4e6274;
+  --ember-secondary-container: #d8e3ec;
+  --ember-on-secondary: #f4f8fb;
+  --ember-on-secondary-container: #223240;
+  --ember-tertiary: #8f5829;
+  --ember-tertiary-container: #f5dfca;
+  --ember-on-tertiary: #fff9f3;
+  --ember-on-tertiary-container: #4d2c10;
+  --ember-outline: #6c8079;
+  --ember-outline-variant: #b8c9c2;
+  --ember-error: #ad3434;
+  --ember-error-container: #f9d8d8;
+  --ember-on-error-container: #661212;
+  --ember-dot: rgba(83, 102, 95, 0.18);
+  color-scheme: light;
+}
+
+/* Pine theme (Deep forest night & glowing campfire amber) */
+[data-theme="dark"] {
+  --ember-bg: #131915;
+  --ember-surface: #131915;
+  --ember-surface-dim: #0d120f;
+  --ember-surface-low: #1b231e;
+  --ember-surface-mid: #212b25;
+  --ember-surface-high: #28342d;
+  --ember-surface-highest: #314037;
+  --ember-card: #1d2620;
+  --ember-text: #f2ece1;
+  --ember-text-muted: #a9b2a8;
+  --ember-inverse-bg: #f4eee1;
+  --ember-inverse-text: #1c221e;
+  --ember-primary: #ee8243;
+  --ember-primary-dim: #d96c2d;
+  --ember-primary-soft: #ffb080;
+  --ember-primary-container: #4a2815;
+  --ember-on-primary: #1c0f06;
+  --ember-on-primary-container: #ffd8c2;
+  --ember-secondary: #8fb49a;
+  --ember-secondary-container: #24382b;
+  --ember-on-secondary: #0f1b13;
+  --ember-on-secondary-container: #d3e7d9;
+  --ember-tertiary: #e3b86d;
+  --ember-tertiary-container: #3e3117;
+  --ember-on-tertiary: #231908;
+  --ember-on-tertiary-container: #fae5bd;
+  --ember-outline: #6c7a70;
+  --ember-outline-variant: #38463d;
+  --ember-error: #f17a7a;
+  --ember-error-container: #471c1c;
+  --ember-on-error-container: #ffd6d6;
+  --ember-dot: rgba(242, 236, 225, 0.11);
+  color-scheme: dark;
 }
 
 html {
-  background-color: var(--color-surface);
+  background-color: var(--ember-bg);
 }
 
 body {
   font-family: var(--font-body);
-  background-color: var(--color-surface);
-  color: var(--color-on-surface);
+  background-color: var(--ember-bg);
+  color: var(--ember-text);
   min-height: 100svh;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -86,4 +191,46 @@ input,
 textarea,
 select {
   -webkit-tap-highlight-color: transparent;
+}
+
+.ember-dot-bg {
+  background-image: radial-gradient(var(--ember-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes emberFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-ember-in {
+  animation: emberFadeIn 0.25s ease-out both;
+}
+
+@media print {
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  body,
+  [data-theme] {
+    background: #ffffff !important;
+    color: #1f1b14 !important;
+  }
 }

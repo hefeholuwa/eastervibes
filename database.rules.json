@@ -9,6 +9,10 @@
           ".read": true,
           ".write": true
         },
+        "pendingItems": {
+          ".read": true,
+          ".write": true
+        },
         "participants": {
           ".read": true,
           ".write": true

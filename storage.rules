@@ -3,7 +3,10 @@ service firebase.storage {
   match /b/{bucket}/o {
     match /rooms/{roomId}/{allPaths=**} {
       allow read: if true;
-      allow write: if true;
+      allow write: if request.resource.size < 26 * 1024 * 1024
+        && (request.resource.contentType.matches('video/.*')
+          || request.resource.contentType.matches('audio/.*')
+          || request.resource.contentType.matches('image/.*'));
     }
   }
 }

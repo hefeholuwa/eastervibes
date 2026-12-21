@@ -1,0 +1,16 @@
+{
+  "name": "Ember",
+  "short_name": "Ember",
+  "description": "Gather around the fire. Real-time community boards for Christian retreats, camps, worship nights, and fellowship.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbf6ec",
+  "theme_color": "#a83c10",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
