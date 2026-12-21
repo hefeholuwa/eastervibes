@@ -123,6 +123,12 @@ export function StatusViewer({
         playsInline
         muted={isMuted}
         preload="auto"
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          if (v.videoWidth > 0 && v.videoHeight > 0) {
+            setFillMode(v.videoHeight >= v.videoWidth ? "cover" : "contain");
+          }
+        }}
         onTimeUpdate={(e) => {
           const { currentTime, duration } = e.currentTarget;
           if (duration > 0) setProgress((currentTime / duration) * 100);

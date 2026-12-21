@@ -36,6 +36,7 @@ function formatTimer(sec: number) {
 export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
   const [mode, setMode] = useState<"idle" | "camera" | "recording">("idle");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
   const [elapsedSec, setElapsedSec] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -109,10 +110,9 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
       stopStream();
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
+          // Avoid forcing 1080x1920 portrait constraints, which trigger digital crop/zoom on phones.
           video: {
-            facingMode: facing,
-            width: { ideal: 1080, min: 640 },
-            height: { ideal: 1920, min: 480 },
+            facingMode: { ideal: facing },
             frameRate: { ideal: 30, max: 30 },
           },
           audio: {
@@ -122,6 +122,19 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
             autoGainControl: true,
           },
         });
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack && typeof videoTrack.getCapabilities === "function") {
+          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
+            zoom?: { min: number; max: number };
+          };
+          if (caps.zoom && typeof caps.zoom.min === "number") {
+            void videoTrack
+              .applyConstraints({
+                advanced: [{ zoom: caps.zoom.min } as MediaTrackConstraintSet],
+              })
+              .catch(() => undefined);
+          }
+        }
         streamRef.current = stream;
         if (liveVideoRef.current) {
           liveVideoRef.current.srcObject = stream;
@@ -287,7 +300,8 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
                 playsInline
                 autoPlay
                 className={cn(
-                  "absolute inset-0 h-full w-full object-cover",
+                  "absolute inset-0 h-full w-full bg-black",
+                  previewFit === "cover" ? "object-cover" : "object-contain",
                   facingMode === "user" ? "scale-x-[-1]" : "",
                 )}
               />
@@ -307,14 +321,25 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
                   {formatTimer(elapsedSec)} / {formatTimer(MAX_VIDEO_DURATION_SEC)}
                 </span>
                 {mode === "camera" ? (
-                  <button
-                    type="button"
-                    onClick={flipCamera}
-                    aria-label="Flip camera"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-md cursor-pointer"
-                  >
-                    <RefreshCw className="h-4.5 w-4.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewFit((fit) => (fit === "contain" ? "cover" : "contain"))
+                      }
+                      className="rounded-full bg-black/50 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-md cursor-pointer"
+                    >
+                      {previewFit === "contain" ? "Full" : "1x Fit"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={flipCamera}
+                      aria-label="Flip camera"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-md cursor-pointer"
+                    >
+                      <RefreshCw className="h-4.5 w-4.5" />
+                    </button>
+                  </div>
                 ) : null}
               </div>
 
