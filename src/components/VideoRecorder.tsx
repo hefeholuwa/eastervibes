@@ -115,11 +115,14 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
             facingMode: { ideal: facing },
             frameRate: { ideal: 30, max: 30 },
           },
+          // Disable telephony DSP so phone video audio stays natural and full-range.
           audio: {
-            sampleRate: 48000,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
+            sampleRate: { ideal: 48000 },
+            sampleSize: { ideal: 24 },
+            channelCount: { ideal: 2 },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
           },
         });
         const videoTrack = stream.getVideoTracks()[0];
@@ -175,7 +178,7 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
     const mimeType = pickVideoMimeType();
     const options: MediaRecorderOptions = {
       videoBitsPerSecond: 4_000_000,
-      audioBitsPerSecond: 192_000,
+      audioBitsPerSecond: 256_000,
     };
     if (mimeType) options.mimeType = mimeType;
 

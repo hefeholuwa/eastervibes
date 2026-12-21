@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Music, RotateCcw, Square, Upload } from "lucide-react";
+import { Mic, RotateCcw, Square, Upload, Wind } from "lucide-react";
 import { MAX_AUDIO_DURATION_SEC, MAX_AUDIO_UPLOAD_BYTES } from "../lib/board";
 import { hasCloudinaryConfig } from "../lib/cloudinary";
 import { cn } from "../lib/utils";
@@ -11,12 +11,13 @@ type VoiceRecorderProps = {
 
 function pickAudioMimeType(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
+  // Prefer Opus on Chrome/Android/Desktop for cleaner warmth; Safari falls through to native AAC/MP4.
   const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/ogg;codecs=opus",
     "audio/mp4;codecs=mp4a.40.2",
     "audio/mp4",
-    "audio/webm;codecs=opus",
     "audio/webm",
-    "audio/ogg;codecs=opus",
   ];
   return candidates.find((type) => {
     try {
@@ -35,23 +36,39 @@ function formatTimer(sec: number) {
 
 export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
-  const [audioProfile, setAudioProfile] = useState<"speech" | "music">("speech");
+  const [audioProfile, setAudioProfile] = useState<"studio" | "outdoor">("studio");
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [levelBars, setLevelBars] = useState<number[]>(() => Array(16).fill(12));
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | undefined>(undefined);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | undefined>(undefined);
   const startTimeRef = useRef<number>(0);
 
+  const stopMeter = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = undefined;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    setLevelBars(Array(16).fill(12));
+  }, []);
+
   const stopStreamTracks = useCallback(() => {
+    stopMeter();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
-  }, []);
+  }, [stopMeter]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -80,6 +97,37 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
     };
   }, [clearTimer, stopStreamTracks]);
 
+  const startMeter = (stream: MediaStream) => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const draw = () => {
+        analyser.getByteFrequencyData(data);
+        const bars: number[] = [];
+        for (let i = 0; i < 16; i++) {
+          const val = data[i % data.length] ?? 0;
+          bars.push(Math.max(12, Math.min(100, Math.round((val / 255) * 100))));
+        }
+        setLevelBars(bars);
+        rafRef.current = requestAnimationFrame(draw);
+      };
+      rafRef.current = requestAnimationFrame(draw);
+    } catch {
+      // Meter is optional UI feedback.
+    }
+  };
+
   const stopRecording = useCallback(() => {
     clearTimer();
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
@@ -100,25 +148,24 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
     }
 
     try {
-      const isMusic = audioProfile === "music";
+      const isOutdoor = audioProfile === "outdoor";
+      // Keep echoCancellation OFF so mobile browsers do not drop into narrow telephony voice-call mode.
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          sampleRate: 48000,
-          channelCount: isMusic ? 2 : 1,
-          echoCancellation: !isMusic,
-          noiseSuppression: !isMusic,
-          autoGainControl: !isMusic,
+          sampleRate: { ideal: 48000 },
+          sampleSize: { ideal: 24 },
+          channelCount: { ideal: 2 },
+          echoCancellation: false,
+          noiseSuppression: isOutdoor,
+          autoGainControl: isOutdoor,
         },
       });
       streamRef.current = stream;
       chunksRef.current = [];
+      startMeter(stream);
 
       const mimeType = pickAudioMimeType();
-      const targetBitrate = hasCloudinaryConfig
-        ? isMusic
-          ? 160_000
-          : 128_000
-        : 48_000;
+      const targetBitrate = hasCloudinaryConfig ? 256_000 : 64_000;
       const options: MediaRecorderOptions = { audioBitsPerSecond: targetBitrate };
       if (mimeType) options.mimeType = mimeType;
 
@@ -208,32 +255,31 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
     <div className="space-y-4">
       {!recorded ? (
         <div className="rounded-2xl border-2 border-dashed border-outline-variant/40 bg-surface-container-low p-5 sm:p-6 text-center">
-          {/* Audio quality profile selector */}
           {!isRecording ? (
             <div className="mb-5 inline-flex rounded-full bg-surface-container-lowest p-1 border border-outline-variant/20">
               <button
                 type="button"
-                onClick={() => setAudioProfile("speech")}
+                onClick={() => setAudioProfile("studio")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer",
-                  audioProfile === "speech"
+                  audioProfile === "studio"
                     ? "bg-primary text-on-primary"
                     : "text-on-surface-variant hover:text-on-surface",
                 )}
               >
-                <Mic className="h-3.5 w-3.5" /> Clean voice
+                <Mic className="h-3.5 w-3.5" /> Studio HD
               </button>
               <button
                 type="button"
-                onClick={() => setAudioProfile("music")}
+                onClick={() => setAudioProfile("outdoor")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer",
-                  audioProfile === "music"
+                  audioProfile === "outdoor"
                     ? "bg-primary text-on-primary"
                     : "text-on-surface-variant hover:text-on-surface",
                 )}
               >
-                <Music className="h-3.5 w-3.5" /> Worship / music
+                <Wind className="h-3.5 w-3.5" /> Wind filter
               </button>
             </div>
           ) : null}
@@ -245,7 +291,7 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
               className={cn(
                 "inline-flex h-20 w-20 items-center justify-center rounded-full shadow-md transition-all cursor-pointer",
                 isRecording
-                  ? "bg-error text-on-error animate-pulse"
+                  ? "bg-error text-on-error"
                   : "bg-primary text-on-primary hover:bg-primary-dim hover:scale-105",
               )}
               aria-label={isRecording ? "Stop recording" : "Start recording"}
@@ -258,13 +304,25 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
             </button>
           </div>
 
+          {isRecording ? (
+            <div className="my-3 h-10 flex items-center justify-center gap-1" aria-hidden="true">
+              {levelBars.map((height, idx) => (
+                <span
+                  key={idx}
+                  className="w-1.5 rounded-full bg-primary transition-[height] duration-75"
+                  style={{ height: `${height}%` }}
+                />
+              ))}
+            </div>
+          ) : null}
+
           <p className="font-bold text-on-surface">
             {isRecording ? "Recording... tap to stop" : "Tap to record up to 1 minute"}
           </p>
           <p className="mt-1 text-xs text-on-surface-variant">
-            {audioProfile === "music"
-              ? "Unfiltered stereo 48 kHz for singing and acoustic moments."
-              : "Noise-suppressed HD voice 48 kHz for clear prayers and stories."}
+            {audioProfile === "studio"
+              ? "Unfiltered 48 kHz · 256 kbps for natural voice, prayer, and worship."
+              : "Light wind & background noise reduction while keeping voice warm."}
           </p>
           <p className="mt-1.5 text-sm font-semibold tabular-nums text-on-surface-variant">
             {formatTimer(elapsedSec)} / {formatTimer(MAX_AUDIO_DURATION_SEC)}
