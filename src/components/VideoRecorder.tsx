@@ -174,8 +174,8 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
 
     const mimeType = pickVideoMimeType();
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 2_500_000,
-      audioBitsPerSecond: 128_000,
+      videoBitsPerSecond: 4_000_000,
+      audioBitsPerSecond: 192_000,
     };
     if (mimeType) options.mimeType = mimeType;
 

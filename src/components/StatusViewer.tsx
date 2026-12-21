@@ -19,6 +19,7 @@ import {
   type BoardItem,
   type ReactionType,
 } from "../lib/board";
+import { buildDownloadUrl } from "../lib/cloudinary";
 import { cn } from "../lib/utils";
 
 type StatusViewerProps = {
@@ -259,7 +260,7 @@ export function StatusViewer({
                 {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
               <a
-                href={current.videoUrl}
+                href={buildDownloadUrl(current.videoUrl)}
                 download={`ember-moment-${current.id}.mp4`}
                 aria-label="Download video"
                 className="h-9 w-9 rounded-full bg-black/35 backdrop-blur-md flex items-center justify-center text-white hover:bg-black/55"

@@ -19,6 +19,8 @@ import { assertFirebaseConfigured, db } from "./firebase";
 const MAX_IMAGE_SIZE = 1200;
 const JPEG_QUALITY = 0.8;
 const MAX_BASE64_BYTES = 1_000_000;
+const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024;
+const CLOUDINARY_IMAGE_LIMIT_BYTES = 9.5 * 1024 * 1024;
 const MAX_AUDIO_DURATION_SEC = 60;
 const MAX_AUDIO_BASE64_BYTES = 1_100_000;
 const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -28,9 +30,52 @@ const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
 export {
   MAX_AUDIO_DURATION_SEC,
   MAX_AUDIO_UPLOAD_BYTES,
+  MAX_IMAGE_UPLOAD_BYTES,
   MAX_VIDEO_BYTES,
   MAX_VIDEO_DURATION_SEC,
 };
+
+function optimizeImageForCloud(file: File): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read the image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Failed to load the image."));
+      img.onload = () => {
+        const maxDim = 3840;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas context not available."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              reject(new Error("Could not optimize the photo."));
+              return;
+            }
+            resolve(blob);
+          },
+          "image/jpeg",
+          0.92,
+        );
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -222,6 +267,7 @@ type AddImageInput = {
   lane?: string;
   x?: number;
   y?: number;
+  onProgress?: (percent: number) => void;
 };
 
 type AddAudioInput = {
@@ -881,12 +927,23 @@ export async function addBoardNote(input: AddNoteInput, requireApproval = false)
 }
 
 export async function addBoardImage(input: AddImageInput, requireApproval = false) {
+  if (input.file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new Error("Photo is larger than 25 MB. Pick a smaller image.");
+  }
+
   let imageUrl = "";
   let storagePath = "";
 
   if (hasCloudinaryConfig) {
-    const uploaded = await uploadToCloudinary(input.file, "image", {
+    // Cloudinary free tier caps raw image uploads at 10 MB; auto-optimize larger photos first.
+    const uploadBlob: Blob =
+      input.file.size > CLOUDINARY_IMAGE_LIMIT_BYTES
+        ? await optimizeImageForCloud(input.file)
+        : input.file;
+
+    const uploaded = await uploadToCloudinary(uploadBlob, "image", {
       folder: `ember/${input.roomId}/images`,
+      onProgress: input.onProgress,
     });
     imageUrl = uploaded.url;
     storagePath = uploaded.publicId;

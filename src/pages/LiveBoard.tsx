@@ -35,6 +35,7 @@ import { ConfirmModal } from "../components/ConfirmModal";
 import { StatusViewer } from "../components/StatusViewer";
 import { VideoRecorder } from "../components/VideoRecorder";
 import { VoiceRecorder } from "../components/VoiceRecorder";
+import { buildDownloadUrl } from "../lib/cloudinary";
 import {
   addBoardAudio,
   addBoardComment,
@@ -461,6 +462,7 @@ export default function LiveBoard() {
             caption: imageCaption.trim(),
             author: effectName,
             lane: selectedLane,
+            onProgress: (percent) => setUploadProgress(percent),
           },
           shouldQueue,
         );
@@ -1151,7 +1153,7 @@ export default function LiveBoard() {
                       <Eye className="h-3.5 w-3.5" /> View
                     </button>
                     <a
-                      href={pinnedItem.imageUrl}
+                      href={buildDownloadUrl(pinnedItem.imageUrl)}
                       download={`ember-${sanitizeFilePart(displayAuthor(pinnedItem.author))}-${pinnedItem.id}.jpg`}
                       className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-lowest px-3.5 py-2 text-xs font-bold text-on-surface hover:bg-surface-variant"
                     >
@@ -1371,7 +1373,7 @@ export default function LiveBoard() {
                                   <Eye className="h-3.5 w-3.5" /> View
                                 </button>
                                 <a
-                                  href={item.imageUrl}
+                                  href={buildDownloadUrl(item.imageUrl)}
                                   download={`ember-${sanitizeFilePart(authorLabel)}-${item.id}.jpg`}
                                   className="inline-flex items-center justify-center gap-1.5 rounded-full bg-surface-container-low px-3 py-2 text-xs font-bold text-on-surface hover:bg-surface-variant transition-colors"
                                 >
@@ -1646,7 +1648,7 @@ export default function LiveBoard() {
                         </div>
                         <p className="font-bold text-on-surface mb-1">Choose a photo</p>
                         <p className="text-xs text-on-surface-variant">
-                          PNG, JPG, GIF, or WebP. Photos are resized automatically.
+                          PNG, JPG, GIF, or WebP up to 25 MB. Large photos auto-optimize.
                         </p>
                       </>
                     )}
@@ -1668,6 +1670,20 @@ export default function LiveBoard() {
                     maxLength={140}
                     className="w-full bg-surface-container-low border-2 border-transparent focus:border-primary rounded-2xl px-4 py-3 text-base outline-none transition-colors placeholder:text-on-surface-variant/45"
                   />
+                  {uploadProgress !== null ? (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold text-primary">
+                        <span>Uploading photo...</span>
+                        <span>{uploadProgress}%</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-surface-variant overflow-hidden">
+                        <div
+                          className="h-full bg-primary transition-all duration-150"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : newItemType === "audio" ? (
                 <div className="space-y-4">
@@ -1813,7 +1829,7 @@ export default function LiveBoard() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={activeImage.imageUrl}
+                  href={buildDownloadUrl(activeImage.imageUrl)}
                   download={`ember-${sanitizeFilePart(displayAuthor(activeImage.author))}-${activeImage.id}.jpg`}
                   className="inline-flex items-center gap-2 rounded-full bg-white text-[#1c221e] px-4 py-2 text-sm font-bold"
                 >

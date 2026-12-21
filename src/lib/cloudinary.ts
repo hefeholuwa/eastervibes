@@ -18,27 +18,21 @@ function buildVideoPosterUrl(secureUrl: string): string {
   const rest = secureUrl
     .slice(idx + marker.length)
     .replace(/\.(mp4|webm|mov|m4v|ogv)$/i, ".jpg");
-  return `${prefix}so_0,f_jpg,q_auto:good,w_720/${rest}`;
+  return `${prefix}so_0,f_jpg,q_auto:best,w_720/${rest}`;
 }
 
-function optimizeVideoDeliveryUrl(secureUrl: string): string {
-  const marker = "/video/upload/";
-  const idx = secureUrl.indexOf(marker);
-  if (idx === -1) return secureUrl;
-  const prefix = secureUrl.slice(0, idx + marker.length);
-  const rest = secureUrl.slice(idx + marker.length);
-  if (rest.startsWith("q_auto")) return secureUrl;
-  return `${prefix}q_auto:good/${rest}`;
-}
-
-function optimizeImageDeliveryUrl(secureUrl: string): string {
-  const marker = "/image/upload/";
-  const idx = secureUrl.indexOf(marker);
-  if (idx === -1) return secureUrl;
-  const prefix = secureUrl.slice(0, idx + marker.length);
-  const rest = secureUrl.slice(idx + marker.length);
-  if (rest.startsWith("f_auto")) return secureUrl;
-  return `${prefix}f_auto,q_auto:good,w_1600,c_limit/${rest}`;
+export function buildDownloadUrl(mediaUrl?: string): string {
+  if (!mediaUrl) return "";
+  for (const marker of ["/image/upload/", "/video/upload/"]) {
+    const idx = mediaUrl.indexOf(marker);
+    if (idx !== -1) {
+      const prefix = mediaUrl.slice(0, idx + marker.length);
+      const rest = mediaUrl.slice(idx + marker.length);
+      if (rest.startsWith("fl_attachment")) return mediaUrl;
+      return `${prefix}fl_attachment/${rest}`;
+    }
+  }
+  return mediaUrl;
 }
 
 export function assertCloudinaryConfigured() {
@@ -114,15 +108,9 @@ export function uploadToCloudinary(
         return;
       }
 
-      const optimizedUrl =
-        resourceType === "image"
-          ? optimizeImageDeliveryUrl(secureUrl)
-          : resourceType === "video"
-            ? optimizeVideoDeliveryUrl(secureUrl)
-            : secureUrl;
-
+      // Return the untouched original secure_url so images, videos, and audio retain full quality.
       resolve({
-        url: optimizedUrl,
+        url: secureUrl,
         publicId,
         posterUrl: resourceType === "video" ? buildVideoPosterUrl(secureUrl) : undefined,
         durationSec: duration,
