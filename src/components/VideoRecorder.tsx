@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { RefreshCw, RotateCcw, Square, Upload, Video } from "lucide-react";
 import { MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_SEC } from "../lib/board";
 import { cn } from "../lib/utils";
@@ -82,6 +83,16 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
       stopStream();
     };
   }, [clearTimer, stopStream]);
+
+  // Attach stream whenever full-screen camera element mounts
+  useEffect(() => {
+    if ((mode === "camera" || mode === "recording") && liveVideoRef.current && streamRef.current) {
+      if (liveVideoRef.current.srcObject !== streamRef.current) {
+        liveVideoRef.current.srcObject = streamRef.current;
+      }
+      void liveVideoRef.current.play().catch(() => undefined);
+    }
+  }, [mode]);
 
   const openCamera = useCallback(
     async (facing: "user" | "environment") => {
@@ -267,78 +278,82 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
         </div>
       ) : null}
 
-      {!recorded && (mode === "camera" || mode === "recording") ? (
-        <div className="overflow-hidden rounded-2xl bg-black relative">
-          <video
-            ref={liveVideoRef}
-            muted
-            playsInline
-            autoPlay
-            className={cn(
-              "w-full h-80 object-cover",
-              facingMode === "user" ? "scale-x-[-1]" : "",
-            )}
-          />
-
-          {mode === "recording" ? (
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-white/25">
-              <div
-                className="h-full bg-[#ee8243] transition-all duration-200"
-                style={{ width: `${pct}%` }}
+      {!recorded && (mode === "camera" || mode === "recording") && typeof document !== "undefined"
+        ? createPortal(
+            <div className="fixed inset-0 z-[95] h-[100dvh] w-screen bg-black overflow-hidden">
+              <video
+                ref={liveVideoRef}
+                muted
+                playsInline
+                autoPlay
+                className={cn(
+                  "absolute inset-0 h-full w-full object-cover",
+                  facingMode === "user" ? "scale-x-[-1]" : "",
+                )}
               />
-            </div>
-          ) : null}
 
-          <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
-            <span className="rounded-full bg-black/60 backdrop-blur-sm px-3 py-1 text-xs font-bold text-white tabular-nums">
-              {mode === "recording" ? "REC · " : ""}
-              {formatTimer(elapsedSec)} / {formatTimer(MAX_VIDEO_DURATION_SEC)}
-            </span>
-            {mode === "camera" ? (
-              <button
-                type="button"
-                onClick={flipCamera}
-                aria-label="Flip camera"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm cursor-pointer"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </button>
-            ) : null}
-          </div>
-
-          <div className="absolute bottom-4 left-0 right-0 flex items-center justify-center gap-4">
-            <button
-              type="button"
-              onClick={() => {
-                if (mode === "recording") {
-                  stopRecording();
-                } else {
-                  stopStream();
-                  setMode("idle");
-                }
-              }}
-              className="rounded-full bg-black/60 px-4 py-2 text-xs font-bold text-white backdrop-blur-sm cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={mode === "recording" ? stopRecording : startRecording}
-              aria-label={mode === "recording" ? "Stop recording" : "Start recording"}
-              className={cn(
-                "inline-flex h-16 w-16 items-center justify-center rounded-full border-4 border-white shadow-lg transition-transform cursor-pointer",
-                mode === "recording" ? "bg-error" : "bg-[#ee8243] hover:scale-105",
-              )}
-            >
               {mode === "recording" ? (
-                <Square className="h-6 w-6 fill-white text-white" />
-              ) : (
-                <span className="h-6 w-6 rounded-full bg-white" />
-              )}
-            </button>
-          </div>
-        </div>
-      ) : null}
+                <div className="absolute top-0 left-0 right-0 z-20 h-1.5 bg-white/25">
+                  <div
+                    className="h-full bg-[#ee8243] transition-all duration-200"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              ) : null}
+
+              <div className="absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/65 to-transparent">
+                <span className="rounded-full bg-black/50 backdrop-blur-md px-3.5 py-1.5 text-xs font-bold text-white tabular-nums">
+                  {mode === "recording" ? "REC · " : ""}
+                  {formatTimer(elapsedSec)} / {formatTimer(MAX_VIDEO_DURATION_SEC)}
+                </span>
+                {mode === "camera" ? (
+                  <button
+                    type="button"
+                    onClick={flipCamera}
+                    aria-label="Flip camera"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-md cursor-pointer"
+                  >
+                    <RefreshCw className="h-4.5 w-4.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-6 px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-10 bg-gradient-to-t from-black/75 to-transparent">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mode === "recording") {
+                      stopRecording();
+                    } else {
+                      stopStream();
+                      setMode("idle");
+                    }
+                  }}
+                  className="rounded-full bg-black/55 px-5 py-2.5 text-sm font-bold text-white backdrop-blur-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={mode === "recording" ? stopRecording : startRecording}
+                  aria-label={mode === "recording" ? "Stop recording" : "Start recording"}
+                  className={cn(
+                    "inline-flex h-18 w-18 items-center justify-center rounded-full border-4 border-white shadow-xl transition-transform cursor-pointer",
+                    mode === "recording" ? "bg-error scale-95" : "bg-[#ee8243] hover:scale-105",
+                  )}
+                >
+                  {mode === "recording" ? (
+                    <Square className="h-7 w-7 fill-white text-white" />
+                  ) : (
+                    <span className="h-7 w-7 rounded-full bg-white" />
+                  )}
+                </button>
+                <div className="w-16" aria-hidden="true" />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {recorded ? (
         <div className="rounded-2xl border border-outline-variant/25 bg-surface-container-low p-3 space-y-3">
