@@ -15,6 +15,7 @@ import {
   MessageSquareText,
   Mic,
   Palette,
+  PhoneCall,
   Pin,
   PinOff,
   Play,
@@ -32,9 +33,14 @@ import {
 } from "lucide-react";
 import { AudioPlayer, getAudioExtension } from "../components/AudioPlayer";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { LiveCallBar } from "../components/LiveCallBar";
 import { StatusViewer } from "../components/StatusViewer";
 import { VideoRecorder } from "../components/VideoRecorder";
 import { VoiceRecorder } from "../components/VoiceRecorder";
+import {
+  subscribeToCallParticipants,
+  type CallParticipant,
+} from "../lib/call";
 import { buildDownloadUrl } from "../lib/cloudinary";
 import {
   addBoardAudio,
@@ -141,6 +147,8 @@ export default function LiveBoard() {
   const [pendingDeleteItemId, setPendingDeleteItemId] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
+  const [callParticipants, setCallParticipants] = useState<CallParticipant[]>([]);
+  const [isInCall, setIsInCall] = useState(false);
 
   const prevParticipantCount = useRef(0);
   const lastPresenceKeyRef = useRef("");
@@ -245,10 +253,13 @@ export default function LiveBoard() {
       (participantError) => setError(participantError.message),
     );
 
+    const unsubCall = subscribeToCallParticipants(roomId, setCallParticipants);
+
     return () => {
       unsubRoom();
       unsubItems();
       unsubParticipants();
+      unsubCall();
     };
   }, [roomId]);
 
@@ -669,6 +680,31 @@ export default function LiveBoard() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+            {/* Voice Circle / Live Call button */}
+            {room?.isOpen ? (
+              <button
+                type="button"
+                onClick={() => setIsInCall((active) => !active)}
+                aria-label={isInCall ? "Leave voice circle" : "Join voice circle"}
+                title="Live Voice Circle"
+                className={cn(
+                  "inline-flex h-9 sm:h-10 min-w-9 items-center justify-center gap-1.5 rounded-full border px-2.5 sm:px-3 text-xs font-bold transition-colors shadow-sm cursor-pointer",
+                  isInCall
+                    ? "bg-primary text-on-primary border-primary"
+                    : callParticipants.length > 0
+                      ? "bg-primary-container/35 text-primary border-primary/35 hover:bg-primary-container/55"
+                      : "bg-surface-container-lowest text-on-surface border-outline-variant/20 hover:bg-surface-variant",
+                )}
+              >
+                <PhoneCall className="w-4 h-4 shrink-0" />
+                {callParticipants.length > 0 ? (
+                  <span className="tabular-nums">{callParticipants.length}</span>
+                ) : (
+                  <span className="hidden sm:inline">Call</span>
+                )}
+              </button>
+            ) : null}
+
             {/* Share button */}
             <button
               type="button"
@@ -677,9 +713,9 @@ export default function LiveBoard() {
                 setIsHostPanelOpen(false);
               }}
               aria-label="Share gathering link"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface-container-lowest border border-outline-variant/20 text-on-surface hover:bg-surface-variant transition-colors shadow-sm cursor-pointer"
+              className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-surface-container-lowest border border-outline-variant/20 text-on-surface hover:bg-surface-variant transition-colors shadow-sm cursor-pointer"
             >
-              <Link2 className="w-4.5 h-4.5" />
+              <Link2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
             </button>
 
             {isShareOpen ? (
@@ -738,9 +774,9 @@ export default function LiveBoard() {
                     setIsShareOpen(false);
                   }}
                   aria-label="Host controls"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface-container-lowest border border-outline-variant/20 text-on-surface hover:bg-surface-variant transition-colors shadow-sm cursor-pointer"
+                  className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-surface-container-lowest border border-outline-variant/20 text-on-surface hover:bg-surface-variant transition-colors shadow-sm cursor-pointer"
                 >
-                  <Settings className="w-4.5 h-4.5" />
+                  <Settings className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                 </button>
                 <button
                   type="button"
@@ -909,6 +945,28 @@ export default function LiveBoard() {
         {error ? (
           <div className="rounded-2xl border border-error/25 bg-error/10 px-5 py-4 text-sm text-error">
             {error}
+          </div>
+        ) : null}
+
+        {/* Active Voice Circle banner when others are live */}
+        {!isInCall && callParticipants.length > 0 && room?.isOpen ? (
+          <div className="rounded-2xl border border-primary/30 bg-primary-container/20 px-4 py-3 flex items-center justify-between gap-3 animate-ember-in">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-primary" />
+              </span>
+              <p className="text-sm font-medium text-on-surface truncate">
+                {callParticipants.length} {callParticipants.length === 1 ? "person is" : "people are"} in the live voice circle
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsInCall(true)}
+              className="rounded-full bg-primary px-4 py-1.5 text-xs font-bold text-on-primary hover:bg-primary-dim transition-colors shrink-0 cursor-pointer"
+            >
+              Join
+            </button>
           </div>
         ) : null}
 
@@ -1467,6 +1525,18 @@ export default function LiveBoard() {
           </div>
         ) : null}
       </main>
+
+      {/* Floating P2P Voice Circle */}
+      {isInCall && roomId && myParticipantId ? (
+        <LiveCallBar
+          roomId={roomId}
+          participantId={myParticipantId}
+          displayName={effectName}
+          callParticipants={callParticipants}
+          anonymousMode={Boolean(room?.anonymousMode)}
+          onClose={() => setIsInCall(false)}
+        />
+      ) : null}
 
       {/* Toast */}
       {toast ? (
