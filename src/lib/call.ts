@@ -17,6 +17,7 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
   { urls: "stun:stun2.l.google.com:19302" },
+  { urls: "stun:global.stun.twilio.com:3478" },
 ];
 
 export type CallParticipant = {
@@ -43,8 +44,8 @@ export function callParticipantsPath(roomId: string) {
   return `rooms/${roomId}/call/participants`;
 }
 
-function callSignalsPath(roomId: string, participantId: string) {
-  return `rooms/${roomId}/call/signals/${participantId}`;
+function callSignalsPath(roomId: string, peerId: string) {
+  return `rooms/${roomId}/call/signals/${peerId}`;
 }
 
 export function subscribeToCallParticipants(
@@ -75,6 +76,7 @@ export function subscribeToCallParticipants(
 }
 
 export type ActiveCallSession = {
+  peerId: string;
   setMuted: (muted: boolean) => Promise<void>;
   leave: () => Promise<void>;
   localStream: MediaStream;
@@ -82,17 +84,17 @@ export type ActiveCallSession = {
 
 export async function startPeerCallSession(options: {
   roomId: string;
-  participantId: string;
   name: string;
+  shouldAbort?: () => boolean;
   onRemoteStream: (peerId: string, stream: MediaStream) => void;
   onPeerState: (peerId: string, state: PeerConnectionState) => void;
   onPeerRemoved: (peerId: string) => void;
   onError: (message: string) => void;
-}): Promise<ActiveCallSession> {
+}): Promise<ActiveCallSession | null> {
   const {
     roomId,
-    participantId,
     name,
+    shouldAbort,
     onRemoteStream,
     onPeerState,
     onPeerRemoved,
@@ -102,6 +104,10 @@ export async function startPeerCallSession(options: {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     throw new Error("Live calling requires microphone access in a modern browser.");
   }
+
+  // Unique per-join peer ID so even two tabs in the same browser never overwrite each other
+  // and React StrictMode double-mounts never delete each other's RTDB entries.
+  const myPeerId = crypto.randomUUID();
 
   // Two-way calls need echo cancellation so speakers do not feed audio back into their mic.
   const localStream = await navigator.mediaDevices.getUserMedia({
@@ -114,9 +120,14 @@ export async function startPeerCallSession(options: {
     video: false,
   });
 
+  if (shouldAbort?.()) {
+    localStream.getTracks().forEach((track) => track.stop());
+    return null;
+  }
+
   const database = ensureDb();
-  const meRef = dbRef(database, `${callParticipantsPath(roomId)}/${participantId}`);
-  const mySignalsRef = dbRef(database, callSignalsPath(roomId, participantId));
+  const meRef = dbRef(database, `${callParticipantsPath(roomId)}/${myPeerId}`);
+  const mySignalsRef = dbRef(database, callSignalsPath(roomId, myPeerId));
   const allParticipantsRef = dbRef(database, callParticipantsPath(roomId));
 
   const peers = new Map<string, RTCPeerConnection>();
@@ -139,6 +150,7 @@ export async function startPeerCallSession(options: {
       pc.onicecandidate = null;
       pc.ontrack = null;
       pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
       pc.close();
       peers.delete(peerId);
     }
@@ -151,7 +163,10 @@ export async function startPeerCallSession(options: {
     const existing = peers.get(peerId);
     if (existing) return existing;
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const pc = new RTCPeerConnection({
+      iceServers: ICE_SERVERS,
+      iceCandidatePoolSize: 4,
+    });
     peers.set(peerId, pc);
     onPeerState(peerId, "connecting");
 
@@ -162,7 +177,7 @@ export async function startPeerCallSession(options: {
     pc.onicecandidate = (event) => {
       if (event.candidate && !closed) {
         void sendSignal(peerId, {
-          from: participantId,
+          from: myPeerId,
           type: "candidate",
           payload: event.candidate.toJSON(),
         }).catch(() => undefined);
@@ -185,18 +200,22 @@ export async function startPeerCallSession(options: {
       }
     };
 
-    pc.onconnectionstatechange = () => {
+    const syncState = () => {
       const state = pc.connectionState;
-      if (state === "connected") {
+      const iceState = pc.iceConnectionState;
+      if (state === "connected" || iceState === "connected" || iceState === "completed") {
         onPeerState(peerId, "connected");
-      } else if (state === "failed") {
+      } else if (state === "failed" || iceState === "failed") {
         onPeerState(peerId, "failed");
-      } else if (state === "disconnected" || state === "closed") {
+      } else if (state === "disconnected" || state === "closed" || iceState === "disconnected") {
         onPeerState(peerId, "disconnected");
       } else {
         onPeerState(peerId, "connecting");
       }
     };
+
+    pc.onconnectionstatechange = syncState;
+    pc.oniceconnectionstatechange = syncState;
 
     return pc;
   };
@@ -220,7 +239,7 @@ export async function startPeerCallSession(options: {
       const offer = await pc.createOffer({ offerToReceiveAudio: true });
       await pc.setLocalDescription(offer);
       await sendSignal(peerId, {
-        from: participantId,
+        from: myPeerId,
         type: "offer",
         payload: offer,
       });
@@ -229,23 +248,11 @@ export async function startPeerCallSession(options: {
     }
   };
 
-  // Clear stale incoming signals before registering
-  await remove(mySignalsRef).catch(() => undefined);
-
-  // Register self with disconnect cleanup
-  await set(meRef, {
-    name,
-    muted: false,
-    joinedAt: serverTimestamp(),
-  });
-  void onDisconnect(meRef).remove().catch(() => undefined);
-  void onDisconnect(mySignalsRef).remove().catch(() => undefined);
-
-  // Listen for incoming WebRTC signals
+  // Subscribe to incoming signals BEFORE advertising presence so no offer is ever missed.
   const unsubSignals = onChildAdded(mySignalsRef, (snapshot) => {
     const signal = snapshot.val() as SignalMessage | null;
     void remove(snapshot.ref).catch(() => undefined);
-    if (!signal || !signal.from || signal.from === participantId || closed) return;
+    if (!signal || !signal.from || signal.from === myPeerId || closed) return;
 
     const peerId = signal.from;
     void (async () => {
@@ -255,18 +262,14 @@ export async function startPeerCallSession(options: {
         if (signal.type === "offer") {
           const offerDesc = signal.payload as RTCSessionDescriptionInit;
           if (pc.signalingState !== "stable") {
-            await Promise.all([
-              pc.setLocalDescription({ type: "rollback" }),
-              pc.setRemoteDescription(new RTCSessionDescription(offerDesc)),
-            ]);
-          } else {
-            await pc.setRemoteDescription(new RTCSessionDescription(offerDesc));
+            await pc.setLocalDescription({ type: "rollback" });
           }
+          await pc.setRemoteDescription(new RTCSessionDescription(offerDesc));
           await flushCandidates(peerId, pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           await sendSignal(peerId, {
-            from: participantId,
+            from: myPeerId,
             type: "answer",
             payload: answer,
           });
@@ -293,23 +296,31 @@ export async function startPeerCallSession(options: {
     })();
   });
 
+  // Advertise self in RTDB with disconnect cleanup
+  await set(meRef, {
+    name,
+    muted: false,
+    joinedAt: serverTimestamp(),
+  });
+  void onDisconnect(meRef).remove().catch(() => undefined);
+  void onDisconnect(mySignalsRef).remove().catch(() => undefined);
+
   // Track peers joining/leaving call
   const unsubParticipants = onValue(allParticipantsRef, (snapshot) => {
     if (closed) return;
     const raw = snapshot.val() as Record<string, Record<string, unknown>> | null;
     const activeIds = new Set(Object.keys(raw ?? {}));
 
-    // Remove peers that left
     for (const peerId of Array.from(peers.keys())) {
       if (!activeIds.has(peerId)) {
         cleanupPeer(peerId);
       }
     }
 
-    // Create offers deterministically (higher ID initiates) to avoid offer collisions
+    // Deterministic offer initiator (higher peer ID sends offer) prevents dual-offer collisions.
     for (const peerId of activeIds) {
-      if (peerId === participantId) continue;
-      if (!peers.has(peerId) && participantId > peerId) {
+      if (peerId === myPeerId) continue;
+      if (!peers.has(peerId) && myPeerId > peerId) {
         void initiateOffer(peerId);
       }
     }
@@ -338,6 +349,7 @@ export async function startPeerCallSession(options: {
   };
 
   return {
+    peerId: myPeerId,
     setMuted,
     leave,
     localStream,

@@ -1527,10 +1527,9 @@ export default function LiveBoard() {
       </main>
 
       {/* Floating P2P Voice Circle */}
-      {isInCall && roomId && myParticipantId ? (
+      {isInCall && roomId ? (
         <LiveCallBar
           roomId={roomId}
-          participantId={myParticipantId}
           displayName={effectName}
           callParticipants={callParticipants}
           anonymousMode={Boolean(room?.anonymousMode)}

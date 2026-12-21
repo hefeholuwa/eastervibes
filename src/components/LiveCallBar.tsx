@@ -11,7 +11,6 @@ import { cn } from "../lib/utils";
 
 type LiveCallBarProps = {
   roomId: string;
-  participantId: string;
   displayName: string;
   callParticipants: CallParticipant[];
   anonymousMode: boolean;
@@ -20,13 +19,13 @@ type LiveCallBarProps = {
 
 export function LiveCallBar({
   roomId,
-  participantId,
   displayName,
   callParticipants,
   anonymousMode,
   onClose,
 }: LiveCallBarProps) {
   const [status, setStatus] = useState<"idle" | "joining" | "live" | "error">("idle");
+  const [myPeerId, setMyPeerId] = useState("");
   const [isMuted, setIsMuted] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [error, setError] = useState("");
@@ -37,6 +36,7 @@ export function LiveCallBar({
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const audioContainerRef = useRef<HTMLDivElement>(null);
   const metersRef = useRef<Map<string, { ctx: AudioContext; raf: number }>>(new Map());
+  const initialCountRef = useRef(callParticipants.length);
 
   const stopMeterFor = (id: string) => {
     const entry = metersRef.current.get(id);
@@ -102,6 +102,7 @@ export function LiveCallBar({
     }
     audioElsRef.current.clear();
     setPeerStates({});
+    setMyPeerId("");
     setIsMuted(false);
     setStatus("idle");
   };
@@ -109,15 +110,12 @@ export function LiveCallBar({
   useEffect(() => {
     let cancelled = false;
     const start = async () => {
-      if (callParticipants.length >= MAX_P2P_CALL_PARTICIPANTS) {
-        const alreadyIn = callParticipants.some((p) => p.id === participantId);
-        if (!alreadyIn) {
-          setStatus("error");
-          setError(
-            `This peer-to-peer voice circle is full (${MAX_P2P_CALL_PARTICIPANTS} people max).`,
-          );
-          return;
-        }
+      if (initialCountRef.current >= MAX_P2P_CALL_PARTICIPANTS) {
+        setStatus("error");
+        setError(
+          `This peer-to-peer voice circle is full (${MAX_P2P_CALL_PARTICIPANTS} people max).`,
+        );
+        return;
       }
 
       setStatus("joining");
@@ -125,8 +123,8 @@ export function LiveCallBar({
       try {
         const session = await startPeerCallSession({
           roomId,
-          participantId,
           name: displayName,
+          shouldAbort: () => cancelled,
           onRemoteStream: (peerId, stream) => {
             let audioEl = audioElsRef.current.get(peerId);
             if (!audioEl) {
@@ -163,13 +161,15 @@ export function LiveCallBar({
           onError: (msg) => setError(msg),
         });
 
+        if (!session) return;
         if (cancelled) {
           await session.leave();
           return;
         }
 
         sessionRef.current = session;
-        attachMeter(participantId, session.localStream);
+        setMyPeerId(session.peerId);
+        attachMeter(session.peerId, session.localStream);
         setStatus("live");
       } catch (err) {
         if (!cancelled) {
@@ -205,14 +205,15 @@ export function LiveCallBar({
   };
 
   const labelFor = (participant: CallParticipant) =>
-    participant.id === participantId
+    participant.id === myPeerId
       ? `${anonymousMode ? "You" : participant.name} (You)`
       : anonymousMode
         ? "Guest"
         : participant.name;
 
   const connectedCount = Object.values(peerStates).filter((s) => s === "connected").length;
-  const otherCount = callParticipants.filter((p) => p.id !== participantId).length;
+  const failedCount = Object.values(peerStates).filter((s) => s === "failed").length;
+  const otherCount = callParticipants.filter((p) => p.id !== myPeerId).length;
   const statusSubtitle =
     status === "joining"
       ? "Joining mic..."
@@ -222,19 +223,19 @@ export function LiveCallBar({
           ? "Waiting for others..."
           : connectedCount > 0
             ? `${connectedCount} live link${connectedCount === 1 ? "" : "s"}`
-            : "Connecting...";
+            : failedCount > 0
+              ? "Blocked by mobile network"
+              : "Connecting...";
 
   return (
     <div
       className={cn(
         "fixed z-40 border border-primary/30 bg-surface-container-lowest/95 backdrop-blur-xl shadow-2xl overflow-hidden animate-ember-in",
-        // Mobile: bottom sheet dock; Desktop: bottom-left floating card (clears bottom-right Share button)
         isMinimized
           ? "bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-3 right-24 sm:right-auto sm:left-6 sm:w-auto rounded-full border"
           : "bottom-0 left-0 right-0 rounded-t-[1.75rem] border-t pb-[env(safe-area-inset-bottom)] sm:bottom-6 sm:left-6 sm:right-auto sm:w-96 sm:rounded-3xl sm:border sm:pb-0",
       )}
     >
-      {/* Hidden audio sinks for remote streams */}
       <div ref={audioContainerRef} className="hidden" aria-hidden="true" />
 
       {isMinimized ? (
@@ -277,7 +278,6 @@ export function LiveCallBar({
         </div>
       ) : (
         <>
-          {/* Mobile drag handle indicator */}
           <div className="flex justify-center pt-2 sm:hidden" aria-hidden="true">
             <span className="h-1 w-10 rounded-full bg-outline-variant/45" />
           </div>
@@ -323,12 +323,17 @@ export function LiveCallBar({
               </p>
             ) : null}
 
-            {/* Scrollable participant grid for small screens */}
+            {failedCount > 0 ? (
+              <p className="rounded-xl border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
+                One peer could not connect over direct P2P. Strict mobile networks require a relay server (LiveKit Cloud or TURN).
+              </p>
+            ) : null}
+
             <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-0.5">
               {callParticipants.map((person) => {
+                const isMe = person.id === myPeerId;
                 const isSpeaking = Boolean(speakingIds[person.id]) && !person.muted;
-                const peerState =
-                  person.id === participantId ? status : peerStates[person.id] ?? "connecting";
+                const peerState = isMe ? status : peerStates[person.id] ?? "connecting";
                 return (
                   <div
                     key={person.id}
@@ -359,7 +364,7 @@ export function LiveCallBar({
                         {labelFor(person)}
                       </p>
                       <p className="text-[10px] text-on-surface-variant capitalize">
-                        {person.id === participantId
+                        {isMe
                           ? isMuted
                             ? "Muted"
                             : isSpeaking
@@ -374,10 +379,9 @@ export function LiveCallBar({
             </div>
 
             <p className="text-[11px] text-on-surface-variant text-center">
-              P2P test mode (best for 2 to 4 people). Minimize to keep browsing.
+              P2P test mode (2 to 4 people). Minimize to keep browsing.
             </p>
 
-            {/* Thumb-friendly call controls */}
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
