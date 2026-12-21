@@ -11,13 +11,34 @@ export type CloudinaryUploadResult = {
 };
 
 function buildVideoPosterUrl(secureUrl: string): string {
-  // Insert frame-0 JPEG transform for instant thumbnails in Moments strip.
   const marker = "/video/upload/";
   const idx = secureUrl.indexOf(marker);
   if (idx === -1) return "";
   const prefix = secureUrl.slice(0, idx + marker.length);
-  const rest = secureUrl.slice(idx + marker.length).replace(/\.(mp4|webm|mov|m4v|ogv)$/i, ".jpg");
-  return `${prefix}so_0,f_jpg,q_auto,w_480/${rest}`;
+  const rest = secureUrl
+    .slice(idx + marker.length)
+    .replace(/\.(mp4|webm|mov|m4v|ogv)$/i, ".jpg");
+  return `${prefix}so_0,f_jpg,q_auto:good,w_720/${rest}`;
+}
+
+function optimizeVideoDeliveryUrl(secureUrl: string): string {
+  const marker = "/video/upload/";
+  const idx = secureUrl.indexOf(marker);
+  if (idx === -1) return secureUrl;
+  const prefix = secureUrl.slice(0, idx + marker.length);
+  const rest = secureUrl.slice(idx + marker.length);
+  if (rest.startsWith("q_auto")) return secureUrl;
+  return `${prefix}q_auto:good/${rest}`;
+}
+
+function optimizeImageDeliveryUrl(secureUrl: string): string {
+  const marker = "/image/upload/";
+  const idx = secureUrl.indexOf(marker);
+  if (idx === -1) return secureUrl;
+  const prefix = secureUrl.slice(0, idx + marker.length);
+  const rest = secureUrl.slice(idx + marker.length);
+  if (rest.startsWith("f_auto")) return secureUrl;
+  return `${prefix}f_auto,q_auto:good,w_1600,c_limit/${rest}`;
 }
 
 export function assertCloudinaryConfigured() {
@@ -30,7 +51,7 @@ export function assertCloudinaryConfigured() {
 
 export function uploadToCloudinary(
   file: Blob,
-  resourceType: "image" | "video",
+  resourceType: "image" | "video" | "audio",
   options?: {
     folder?: string;
     onProgress?: (percent: number) => void;
@@ -38,7 +59,9 @@ export function uploadToCloudinary(
 ): Promise<CloudinaryUploadResult> {
   assertCloudinaryConfigured();
 
-  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(CLOUD_NAME)}/${resourceType}/upload`;
+  // Cloudinary handles audio uploads under the "video" endpoint.
+  const endpointType = resourceType === "audio" ? "video" : resourceType;
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(CLOUD_NAME)}/${endpointType}/upload`;
   const formData = new FormData();
   formData.append("file", file);
   formData.append("upload_preset", UPLOAD_PRESET);
@@ -91,8 +114,15 @@ export function uploadToCloudinary(
         return;
       }
 
+      const optimizedUrl =
+        resourceType === "image"
+          ? optimizeImageDeliveryUrl(secureUrl)
+          : resourceType === "video"
+            ? optimizeVideoDeliveryUrl(secureUrl)
+            : secureUrl;
+
       resolve({
-        url: secureUrl,
+        url: optimizedUrl,
         publicId,
         posterUrl: resourceType === "video" ? buildVideoPosterUrl(secureUrl) : undefined,
         durationSec: duration,

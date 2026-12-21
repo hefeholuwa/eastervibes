@@ -16,15 +16,21 @@ import {
 import { hasCloudinaryConfig, uploadToCloudinary } from "./cloudinary";
 import { assertFirebaseConfigured, db } from "./firebase";
 
-const MAX_IMAGE_SIZE = 800;
-const JPEG_QUALITY = 0.65;
+const MAX_IMAGE_SIZE = 1200;
+const JPEG_QUALITY = 0.8;
 const MAX_BASE64_BYTES = 1_000_000;
 const MAX_AUDIO_DURATION_SEC = 60;
 const MAX_AUDIO_BASE64_BYTES = 1_100_000;
+const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_DURATION_SEC = 60;
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
 
-export { MAX_AUDIO_DURATION_SEC, MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_SEC };
+export {
+  MAX_AUDIO_DURATION_SEC,
+  MAX_AUDIO_UPLOAD_BYTES,
+  MAX_VIDEO_BYTES,
+  MAX_VIDEO_DURATION_SEC,
+};
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -907,9 +913,25 @@ export async function addBoardAudio(input: AddAudioInput, requireApproval = fals
     throw new Error("Voice notes can be up to 1 minute long.");
   }
 
-  const audioUrl = await blobToDataUrl(input.blob);
-  if (audioUrl.length > MAX_AUDIO_BASE64_BYTES) {
-    throw new Error("That voice clip is too large to save right now. Try a shorter clip.");
+  let audioUrl = "";
+  let storagePath = "";
+  let durationSec = input.durationSec;
+
+  if (hasCloudinaryConfig) {
+    if (input.blob.size > MAX_AUDIO_UPLOAD_BYTES) {
+      throw new Error("Audio clip is larger than 10 MB. Try a shorter clip.");
+    }
+    const uploaded = await uploadToCloudinary(input.blob, "audio", {
+      folder: `ember/${input.roomId}/audio`,
+    });
+    audioUrl = uploaded.url;
+    storagePath = uploaded.publicId;
+    if (uploaded.durationSec) durationSec = uploaded.durationSec;
+  } else {
+    audioUrl = await blobToDataUrl(input.blob);
+    if (audioUrl.length > MAX_AUDIO_BASE64_BYTES) {
+      throw new Error("That voice clip is too large to save right now. Try a shorter clip.");
+    }
   }
 
   const target = requireApproval ? pendingItemsRef(input.roomId) : itemsRef(input.roomId);
@@ -923,7 +945,8 @@ export async function addBoardAudio(input: AddAudioInput, requireApproval = fals
       caption: input.caption,
       lane: input.lane,
       audioUrl,
-      durationSec: Math.min(MAX_AUDIO_DURATION_SEC, Math.max(1, Math.round(input.durationSec))),
+      storagePath,
+      durationSec: Math.min(MAX_AUDIO_DURATION_SEC, Math.max(1, Math.round(durationSec))),
       status: requireApproval ? "pending" : "approved",
     }),
   );
@@ -934,7 +957,7 @@ export async function addBoardVideo(input: AddVideoInput, requireApproval = fals
     throw new Error("Video moments can be up to 1 minute long.");
   }
   if (input.blob.size > MAX_VIDEO_BYTES) {
-    throw new Error("Video is larger than 25 MB. Record a shorter clip or pick a smaller file.");
+    throw new Error("Video is larger than 40 MB. Record a shorter clip or pick a smaller file.");
   }
 
   const uploaded = await uploadToCloudinary(input.blob, "video", {

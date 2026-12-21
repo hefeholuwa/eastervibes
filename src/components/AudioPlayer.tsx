@@ -19,15 +19,19 @@ function formatTime(seconds: number) {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-export function getAudioExtension(dataUrl?: string) {
-  if (!dataUrl) return "webm";
-  if (dataUrl.startsWith("data:audio/mp4") || dataUrl.startsWith("data:audio/x-m4a")) {
-    return "m4a";
+export function getAudioExtension(audioUrl?: string) {
+  if (!audioUrl) return "webm";
+  if (audioUrl.startsWith("data:")) {
+    if (audioUrl.startsWith("data:audio/mp4") || audioUrl.startsWith("data:audio/x-m4a")) {
+      return "m4a";
+    }
+    if (audioUrl.startsWith("data:audio/aac")) return "aac";
+    if (audioUrl.startsWith("data:audio/ogg")) return "ogg";
+    if (audioUrl.startsWith("data:audio/mpeg")) return "mp3";
+    return "webm";
   }
-  if (dataUrl.startsWith("data:audio/aac")) return "aac";
-  if (dataUrl.startsWith("data:audio/ogg")) return "ogg";
-  if (dataUrl.startsWith("data:audio/mpeg")) return "mp3";
-  return "webm";
+  const match = audioUrl.split("?")[0].match(/\.(m4a|mp4|aac|ogg|mp3|wav|webm)$/i);
+  return match ? match[1].toLowerCase() : "mp3";
 }
 
 export function AudioPlayer({

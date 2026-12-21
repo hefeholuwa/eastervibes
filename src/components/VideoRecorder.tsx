@@ -11,6 +11,7 @@ type VideoRecorderProps = {
 function pickVideoMimeType(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   const candidates = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
     "video/mp4",
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
@@ -99,10 +100,16 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: facing,
-            width: { ideal: 720 },
-            height: { ideal: 1280 },
+            width: { ideal: 1080, min: 640 },
+            height: { ideal: 1920, min: 480 },
+            frameRate: { ideal: 30, max: 30 },
           },
-          audio: true,
+          audio: {
+            sampleRate: 48000,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
         });
         streamRef.current = stream;
         if (liveVideoRef.current) {
@@ -143,8 +150,8 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
 
     const mimeType = pickVideoMimeType();
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 900_000,
-      audioBitsPerSecond: 64_000,
+      videoBitsPerSecond: 2_500_000,
+      audioBitsPerSecond: 128_000,
     };
     if (mimeType) options.mimeType = mimeType;
 
@@ -198,7 +205,7 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
     if (!file) return;
     setError("");
     if (file.size > MAX_VIDEO_BYTES) {
-      setError("Video must be under 25 MB. Trim or pick a shorter clip.");
+      setError("Video must be under 40 MB. Trim or pick a shorter clip.");
       return;
     }
 
@@ -234,9 +241,9 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
             <Video className="h-8 w-8" />
           </div>
           <div>
-            <p className="font-bold text-on-surface">Share a 1-minute Moment</p>
+            <p className="font-bold text-on-surface">Share a 1-minute HD Moment</p>
             <p className="mt-1 text-xs text-on-surface-variant">
-              Record live with your camera or upload a short clip (MP4/WebM, up to 25 MB).
+              Record up to 1080p at 30fps with 48 kHz audio, or upload a clip up to 40 MB.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row justify-center gap-2.5">
@@ -268,7 +275,7 @@ export function VideoRecorder({ recorded, onRecorded }: VideoRecorderProps) {
             playsInline
             autoPlay
             className={cn(
-              "w-full h-72 object-cover",
+              "w-full h-80 object-cover",
               facingMode === "user" ? "scale-x-[-1]" : "",
             )}
           />

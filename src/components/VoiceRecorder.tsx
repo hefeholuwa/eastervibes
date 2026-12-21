@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, RotateCcw, Square, Upload } from "lucide-react";
-import { MAX_AUDIO_DURATION_SEC } from "../lib/board";
+import { Mic, Music, RotateCcw, Square, Upload } from "lucide-react";
+import { MAX_AUDIO_DURATION_SEC, MAX_AUDIO_UPLOAD_BYTES } from "../lib/board";
+import { hasCloudinaryConfig } from "../lib/cloudinary";
 import { cn } from "../lib/utils";
 
 type VoiceRecorderProps = {
@@ -11,10 +12,10 @@ type VoiceRecorderProps = {
 function pickAudioMimeType(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   const candidates = [
+    "audio/mp4;codecs=mp4a.40.2",
+    "audio/mp4",
     "audio/webm;codecs=opus",
     "audio/webm",
-    "audio/mp4",
-    "audio/aac",
     "audio/ogg;codecs=opus",
   ];
   return candidates.find((type) => {
@@ -34,6 +35,7 @@ function formatTimer(sec: number) {
 
 export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
   const [isRecording, setIsRecording] = useState(false);
+  const [audioProfile, setAudioProfile] = useState<"speech" | "music">("speech");
   const [elapsedSec, setElapsedSec] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -93,17 +95,31 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
-      setError("Voice recording is not supported in this browser. Upload a short audio file instead.");
+      setError("Voice recording is not supported in this browser. Upload an audio file instead.");
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const isMusic = audioProfile === "music";
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: 48000,
+          channelCount: isMusic ? 2 : 1,
+          echoCancellation: !isMusic,
+          noiseSuppression: !isMusic,
+          autoGainControl: !isMusic,
+        },
+      });
       streamRef.current = stream;
       chunksRef.current = [];
 
       const mimeType = pickAudioMimeType();
-      const options: MediaRecorderOptions = { audioBitsPerSecond: 32000 };
+      const targetBitrate = hasCloudinaryConfig
+        ? isMusic
+          ? 160_000
+          : 128_000
+        : 48_000;
+      const options: MediaRecorderOptions = { audioBitsPerSecond: targetBitrate };
       if (mimeType) options.mimeType = mimeType;
 
       const recorder = new MediaRecorder(stream, options);
@@ -156,8 +172,13 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
   const handleFileUpload = (file: File | undefined) => {
     if (!file) return;
     setError("");
-    if (file.size > 800_000) {
-      setError("Audio file is too large. Choose a clip under 800 KB or record live.");
+    const limit = hasCloudinaryConfig ? MAX_AUDIO_UPLOAD_BYTES : 800_000;
+    if (file.size > limit) {
+      setError(
+        hasCloudinaryConfig
+          ? "Audio file must be under 10 MB."
+          : "Audio file is too large. Choose a clip under 800 KB or record live.",
+      );
       return;
     }
 
@@ -186,7 +207,37 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
   return (
     <div className="space-y-4">
       {!recorded ? (
-        <div className="rounded-2xl border-2 border-dashed border-outline-variant/40 bg-surface-container-low p-6 text-center">
+        <div className="rounded-2xl border-2 border-dashed border-outline-variant/40 bg-surface-container-low p-5 sm:p-6 text-center">
+          {/* Audio quality profile selector */}
+          {!isRecording ? (
+            <div className="mb-5 inline-flex rounded-full bg-surface-container-lowest p-1 border border-outline-variant/20">
+              <button
+                type="button"
+                onClick={() => setAudioProfile("speech")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer",
+                  audioProfile === "speech"
+                    ? "bg-primary text-on-primary"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                <Mic className="h-3.5 w-3.5" /> Clean voice
+              </button>
+              <button
+                type="button"
+                onClick={() => setAudioProfile("music")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer",
+                  audioProfile === "music"
+                    ? "bg-primary text-on-primary"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                <Music className="h-3.5 w-3.5" /> Worship / music
+              </button>
+            </div>
+          ) : null}
+
           <div className="mb-3 flex justify-center">
             <button
               type="button"
@@ -210,7 +261,12 @@ export function VoiceRecorder({ onRecorded, recorded }: VoiceRecorderProps) {
           <p className="font-bold text-on-surface">
             {isRecording ? "Recording... tap to stop" : "Tap to record up to 1 minute"}
           </p>
-          <p className="mt-1 text-sm tabular-nums text-on-surface-variant">
+          <p className="mt-1 text-xs text-on-surface-variant">
+            {audioProfile === "music"
+              ? "Unfiltered stereo 48 kHz for singing and acoustic moments."
+              : "Noise-suppressed HD voice 48 kHz for clear prayers and stories."}
+          </p>
+          <p className="mt-1.5 text-sm font-semibold tabular-nums text-on-surface-variant">
             {formatTimer(elapsedSec)} / {formatTimer(MAX_AUDIO_DURATION_SEC)}
           </p>
 
